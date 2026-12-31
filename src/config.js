@@ -1,0 +1,100 @@
+import path from 'node:path';
+
+export const DEFAULT_BASE_URLS = {
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  grok: 'https://api.x.ai/v1',
+};
+
+export const DEFAULT_MODELS = {
+  gemini: 'gemini-2.5-flash',
+  grok: 'grok-4',
+};
+
+function num(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function bool(value, fallback = false) {
+  if (value === undefined || value === null || value === '') return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
+}
+
+/**
+ * Decide which provider to use.
+ * Explicit AI_PROVIDER wins; otherwise auto-pick gemini if its key exists, then grok.
+ */
+export function resolveProvider(env = {}) {
+  const explicit = String(env.AI_PROVIDER || '').trim().toLowerCase();
+  const hasGemini = Boolean(env.GEMINI_API_KEY && String(env.GEMINI_API_KEY).trim());
+  const hasGrok = Boolean(env.GROK_API_KEY && String(env.GROK_API_KEY).trim());
+
+  let provider;
+  if (explicit === 'gemini' || explicit === 'grok') {
+    provider = explicit;
+  } else if (explicit && explicit !== 'auto') {
+    throw new Error(`Unknown AI_PROVIDER "${explicit}". Use "gemini" or "grok".`);
+  } else if (hasGemini) {
+    provider = 'gemini';
+  } else if (hasGrok) {
+    provider = 'grok';
+  } else {
+    throw new Error(
+      'No AI provider configured. Set GEMINI_API_KEY or GROK_API_KEY in .env (copy .env.example to .env).'
+    );
+  }
+
+  const apiKey = provider === 'gemini' ? env.GEMINI_API_KEY : env.GROK_API_KEY;
+  if (!apiKey || !String(apiKey).trim()) {
+    const name = provider === 'gemini' ? 'GEMINI_API_KEY' : 'GROK_API_KEY';
+    throw new Error(`AI_PROVIDER=${provider} but ${name} is missing. Add it to .env.`);
+  }
+
+  const baseUrl = (
+    provider === 'gemini'
+      ? env.GEMINI_BASE_URL || DEFAULT_BASE_URLS.gemini
+      : env.GROK_BASE_URL || DEFAULT_BASE_URLS.grok
+  ).replace(/\/+$/, '');
+
+  const model =
+    provider === 'gemini'
+      ? env.GEMINI_MODEL || DEFAULT_MODELS.gemini
+      : env.GROK_MODEL || DEFAULT_MODELS.grok;
+
+  return { provider, apiKey: String(apiKey).trim(), baseUrl, model };
+}
+
+export function loadConfig(env = process.env) {
+  const cwd = process.cwd();
+  const workspaceRoot = path.resolve(env.WORKSPACE_ROOT || cwd);
+  let providerInfo = null;
+  let providerError = null;
+  try {
+    providerInfo = resolveProvider(env);
+  } catch (err) {
+    providerError = err.message;
+  }
+
+  return {
+    env,
+    workspaceRoot,
+    memoryDir: path.resolve(workspaceRoot, env.MEMORY_DIR || 'memory'),
+    sessionsDir: path.resolve(workspaceRoot, env.SESSIONS_DIR || path.join('data', 'sessions')),
+    generatedDir: path.resolve(workspaceRoot, env.GENERATED_DIR || 'generated'),
+    autoApprove: bool(env.AUTO_APPROVE, false),
+    maxIterations: num(env.MAX_ITERATIONS, 12),
+    maxToolOutput: num(env.MAX_TOOL_OUTPUT, 8000),
+    maxContextChars: num(env.MAX_CONTEXT_CHARS, 120000),
+    requestTimeoutMs: num(env.REQUEST_TIMEOUT_MS, 90000),
+    maxRetries: Number.isFinite(Number(env.MAX_RETRIES)) ? Math.max(0, Number(env.MAX_RETRIES)) : 2,
+    stream: bool(env.STREAM, false),
+    enableImageTool: bool(env.ENABLE_IMAGE_TOOL, false),
+    braveApiKey: env.BRAVE_API_KEY || '',
+    tavilyApiKey: env.TAVILY_API_KEY || '',
+    port: num(env.PORT, 3000),
+    host: env.HOST || '127.0.0.1',
+    agentToken: env.AGENT_TOKEN || '',
+    provider: providerInfo,
+    providerError,
+  };
+}

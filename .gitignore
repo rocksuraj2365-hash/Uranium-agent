@@ -1,0 +1,17 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# runtime data
+data/sessions/
+data/*.json
+generated/
+memory/*.md
+!memory/README.md
+
+# deps / logs
+node_modules/
+npm-debug.log*
+*.log
+.DS_Store

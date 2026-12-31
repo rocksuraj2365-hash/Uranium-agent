@@ -1,0 +1,28 @@
+{
+  "name": "uranium-agent",
+  "version": "1.0.0",
+  "description": "Self-hosted personal AI agent (Gemini / xAI Grok) with CLI + web UI, local tools, memory, subagents and approval guard.",
+  "type": "module",
+  "main": "server.js",
+  "bin": {
+    "uranium": "./cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "cli": "node cli.js",
+    "test": "node --test test/*.test.js",
+    "check": "node --check cli.js && node --check server.js"
+  },
+  "keywords": [
+    "ai-agent",
+    "gemini",
+    "grok",
+    "xai",
+    "tool-calling",
+    "self-hosted"
+  ],
+  "license": "MIT"
+}
