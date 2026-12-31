@@ -110,8 +110,11 @@ export function createAppServer({ config, provider, store, agent }) {
         });
       }
 
-      // API routes (optionally protected by AGENT_TOKEN)
+      // API routes. Production deployments fail closed until AGENT_TOKEN is configured.
       if (pathname.startsWith('/api/')) {
+        if (process.env.NODE_ENV === 'production' && !config.agentToken) {
+          return sendJson(res, 503, { error: 'Server authentication is not configured.' });
+        }
         if (config.agentToken) {
           const header = req.headers['x-agent-token'] || '';
           const auth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
