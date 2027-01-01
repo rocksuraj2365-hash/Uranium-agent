@@ -177,6 +177,7 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
     sessionSecret: authToken || config.googleClientSecret || '',
     googleEnabled,
     isProduction: config.isProduction ?? (process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER)),
+    disabled: ['1', 'true', 'yes', 'on'].includes(String(process.env.AUTH_DISABLED || '').toLowerCase()),
   });
   if (!auth.enabled && !auth.failClosed) {
     console.warn('⚠ ACCESS_TOKEN / Google OAuth is not set — authentication is disabled (local development only).');

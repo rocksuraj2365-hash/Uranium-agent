@@ -50,12 +50,13 @@ export function createAuth({
   sessionSecret = token,
   googleEnabled = false,
   isProduction = false,
+  disabled = false,
   now = () => Date.now(),
 } = {}) {
   const tokenEnabled = Boolean(token);
   const enabled = tokenEnabled || Boolean(googleEnabled);
   const signingSecret = sessionSecret || token;
-  const failClosed = !enabled && isProduction;
+  const failClosed = !enabled && isProduction && !disabled;
   const loginAttempts = new Map();
 
   function sign(expiry) {
