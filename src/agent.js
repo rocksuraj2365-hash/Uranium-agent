@@ -154,6 +154,7 @@ function unansweredToolCalls(messages) {
 export function createAgent({ config, provider, store = null, toolkit: providedToolkit = null }) {
   let toolkit = providedToolkit;
   let subagentActive = false;
+  const activeSessions = new Set();
 
   function collectFileOutputs(messages) {
     const found = new Set();
@@ -428,55 +429,73 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
     let session = sessionId ? store.get(sessionId) : null;
     if (sessionId && !session) throw new Error('Session not found.');
     if (!session) session = store.create();
+    if (activeSessions.has(session.id)) {
+      throw Object.assign(new Error('This session is already running. Wait for the current turn to finish.'), { statusCode: 409 });
+    }
     if (session.pending) {
-      throw new Error('This session has a pending approval. Approve or deny it before sending a new message.');
+      throw Object.assign(new Error('This session has a pending approval. Approve or deny it before sending a new message.'), { statusCode: 409 });
     }
-    if (!session.messages.some((m) => m.role === 'user')) {
-      session.title = makeTitle(text);
+    activeSessions.add(session.id);
+    try {
+      if (!session.messages.some((m) => m.role === 'user')) {
+        session.title = makeTitle(text);
+      }
+      session.messages.push({ role: 'user', content: text });
+      save(session);
+      const res = await loop(session, { onDelta, signal, onEvent });
+      return toResult(res);
+    } finally {
+      activeSessions.delete(session.id);
     }
-    session.messages.push({ role: 'user', content: text });
-    save(session);
-    const res = await loop(session, { onDelta, signal, onEvent });
-    return toResult(res);
   }
 
   /** Continue a paused session after the user approves or denies the pending tool call. */
   async function resume(sessionId, { approvalId, approved, onDelta = null, signal = null, onEvent = null } = {}) {
     if (!store) throw new Error('Agent has no session store.');
+    if (activeSessions.has(sessionId)) {
+      throw Object.assign(new Error('This session is already running. Wait for the current action to finish.'), { statusCode: 409 });
+    }
     const session = store.get(sessionId);
     if (!session) throw new Error('Session not found.');
     const pending = session.pending;
-    if (!pending) throw new Error('No pending approval for this session.');
+    if (!pending) throw Object.assign(new Error('No pending approval for this session.'), { statusCode: 409 });
     if (approvalId && approvalId !== pending.id) {
-      throw new Error('Approval id does not match the pending request (it may have been handled already).');
+      throw Object.assign(new Error('Approval id does not match the pending request (it may have been handled already).'), { statusCode: 409 });
     }
-    session.pending = null;
-
-    await emitEvent(onEvent, {
-      type: 'status',
-      message: approved ? 'Approval mil gaya — tool chala raha hoon...' : 'Action deny kiya gaya...',
-    });
-    await emitEvent(onEvent, { type: 'tool_start', name: pending.name, args: previewToolArgs(pending.args) });
-    let result;
-    if (approved) {
-      result = await toolkit.execute(pending.name, pending.args, { isSubagent: false, session });
-    } else {
-      result = `User denied this action: ${pending.description}. Do not retry it; ask the user how to proceed.`;
+    activeSessions.add(sessionId);
+    try {
+      // Clear pending and persist BEFORE running the tool so a crash/retry cannot execute it twice.
+      session.pending = null;
+      save(session);
+      await emitEvent(onEvent, { type: 'approval_resolved', id: pending.id, toolCallId: pending.toolCallId, approved: Boolean(approved) });
+      await emitEvent(onEvent, {
+        type: 'status',
+        message: approved ? 'Approval mil gaya — tool chala raha hoon...' : 'Action deny kiya gaya...',
+      });
+      await emitEvent(onEvent, { type: 'tool_start', name: pending.name, args: previewToolArgs(pending.args) });
+      let result;
+      if (approved) {
+        result = await toolkit.execute(pending.name, pending.args, { isSubagent: false, session, onEvent });
+      } else {
+        result = `User denied this action: ${pending.description}. Do not retry it; ask the user how to proceed.`;
+      }
+      await emitEvent(onEvent, {
+        type: 'tool_end',
+        name: pending.name,
+        ok: approved && !isErrorResult(result),
+        summary: summarizeToolResult(result),
+      });
+      session.messages.push({
+        role: 'tool',
+        tool_call_id: pending.toolCallId,
+        content: truncateToolResult(result, config.maxToolOutput),
+      });
+      save(session);
+      const res = await loop(session, { onDelta, signal, onEvent });
+      return toResult(res);
+    } finally {
+      activeSessions.delete(sessionId);
     }
-    await emitEvent(onEvent, {
-      type: 'tool_end',
-      name: pending.name,
-      ok: approved && !isErrorResult(result),
-      summary: summarizeToolResult(result),
-    });
-    session.messages.push({
-      role: 'tool',
-      tool_call_id: pending.toolCallId,
-      content: truncateToolResult(result, config.maxToolOutput),
-    });
-    save(session);
-    const res = await loop(session, { onDelta, signal, onEvent });
-    return toResult(res);
   }
 
   return { run, resume, runSubagent, toolkit, config };

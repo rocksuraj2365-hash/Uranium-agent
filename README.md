@@ -12,7 +12,7 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 
 - **Do providers, ek interface** — Gemini (`generativelanguage.googleapis.com/v1beta/openai`) aur xAI Grok (`api.x.ai/v1`), dono OpenAI-compatible chat completions + tool calling use karte hain.
 - **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions) plus authorized security testing locked to `SECURITY_ALLOWED_TARGETS`.
-- **49 built-in tools** — bash, file tools, ZIP delivery, web search/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents + named profiles, automations/scheduling, and 8 scope-locked authorized security tools.
+- **51 built-in tools** — bash, file tools, ZIP delivery, robust web search/news/images/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents + named profiles, automations/scheduling, and 8 scope-locked authorized security tools.
 - **File delivery + ZIP** — `create_zip` selected files/folders (ya poora workspace) ko zero-dependency ZIP me `generated/<name>.zip` par save karta hai. Generated files UI me downloadable cards aur Files panel se download/delete ho sakte hain (`GET /api/files`, `GET /api/files/<name>`, `DELETE /api/files/<name>`).
 - **Automations / scheduling** — persistent scheduled prompts (`data/automations.json`), cron 5-field ya `every N minutes`. In-process scheduler (server ke saath, every 30s) due automations ko `agent.run` se chalata hai aur JSONL log `data/automation-runs.log` me likhta hai. Tools + HTTP API + UI Automations panel.
 - **Memory wiki** — `memory/profile.md`, `memory/preferences.md`, `memory/topics/<name>.md` + legacy `memory/*.md`.
@@ -61,6 +61,7 @@ GEMINI_API_KEY=AIza...your-key
 GEMINI_MODEL=gemini-3.5-flash-lite
 IMAGE_MODEL=gemini-2.5-flash-image
 TTS_MODEL=gemini-2.5-flash-preview-tts
+# Agar koi model unavailable/quota-limited ho to tool apne aap fallback model try karta hai.
 ```
 
 ### Grok (xAI) example
@@ -91,8 +92,10 @@ GROK_MODEL=grok-4
 | `find` | Glob se files dhoondo (`**/*.js` etc.) | ❌ |
 | `create_zip` | Selected files/folders (ya whole workspace) ko `generated/<name>.zip` me zip karo; path, size, file count return | ❌ |
 | `list_generated_files` | `generated/` ki files size + mtime ke saath list karo | ❌ |
-| `web_search` | Tavily key → Brave key → free DuckDuckGo HTML (no paid key needed) | ❌ |
-| `web_fetch` | Public page fetch karke readable markdown-ish text (links, headings, lists, tables) | ❌ |
+| `web_search` | Robust fallback: DuckDuckGo → Bing → Wikipedia (free, no key needed) → Brave/Tavily if keys set; options `site`, `region`, `max_results` | ❌ |
+| `web_news_search` | Recent news via Bing News RSS / Google News RSS + web-search fallback | ❌ |
+| `web_image_search` | Free images via Wikimedia Commons / Openverse (image URL + source page) | ❌ |
+| `web_fetch` | Public page → clean markdown-ish text; safe redirects, charset handling, size cap, timeout, PDF text extraction | ❌ |
 | `http_request` | Direct HTTP GET/POST/PUT/PATCH/DELETE; SSRF guard + redirect validation | ✅ non-GET par |
 | `remember` | Legacy: fact ko `./memory/facts.md` (ya custom file) me save karo | ❌ |
 | `recall` | Legacy memory files me keywords se search karo | ❌ |
@@ -110,9 +113,9 @@ GROK_MODEL=grok-4
 | `list_skills` | `./skills` ke available skills list karo | ❌ |
 | `load_skill` | Skill ka poora `SKILL.md` load karo | ❌ |
 | `github_list_repos` | `GITHUB_TOKEN` ke accessible repos list karo | ❌ |
-| `github_read_file` | Repo se file padho ya directory list karo | ❌ |
+| `github_read_file` | Repo se file padho ya directory list karo (public repos token ke bina bhi) | ❌ |
 | `github_write_file` | Repo me file create/update karo (API commit) | ✅ |
-| `github_list_commits` | Repo ke recent commits list karo | ❌ |
+| `github_list_commits` | Repo ke recent commits list karo (public repos token ke bina bhi) | ❌ |
 | `spawn_subagent` | 1 ya parallel up to 4 child agents (optional per-child tool allowlist ya `profile` name); result me file outputs | ❌ (child me risky tools denied) |
 | `create_subagent_profile` | Named reusable subagent profile `data/agents.json` me save karo | ❌ |
 | `list_subagent_profiles` | Saved subagent profiles list karo | ❌ |
@@ -173,7 +176,7 @@ docker run --rm -p 3000:3000 --env-file .env -e HOST=0.0.0.0 max-ai
 
 `bash` command risky hai agar usme delete/write/state-change ho — jaise `rm`, `mv`, `cp`, `chmod`, `sudo`, `git push`, `git reset`, `npm publish`, `curl ... | sh`, `>` / `>>` file redirect, `tee`, `touch`, `mkdir`, `sed -i`, `kill`, `shutdown`, etc. (`2>&1` aur `> /dev/null` harmless maane jaate hain.) `github_write_file` aur `http_request` ke non-GET methods bhi approval maangte hain.
 
-Risky action aane par agent **ruk jaata hai** (kuch execute nahi hota), session me pending approval save hota hai, aur UI/SSE par `approval_required` event jaata hai. Aap approve ya deny karte ho, phir agent wahi se continue karta hai. Deny karne par agent us action ko retry nahi karta.
+Risky action aane par agent **ruk jaata hai** (kuch execute nahi hota), session me pending approval save hota hai, aur UI/SSE par `approval_required` event jaata hai. Aap approve ya deny karte ho, phir agent wahi se continue karta hai (SSE `approval_resolved` event + `tool_start`/`tool_end`/`done`). Deny karne par agent us action ko retry nahi karta. Pending approval tool chalane se pehle clear + persist hota hai, aur same session par double-approve single-flight guard se block hota hai (409), taaki action repeat na ho. UI approval card click karte hi turant hat jaata hai aur error par session state server se reload hoti hai.
 
 `AUTO_APPROVE=1` sab approvals bypass kar deta hai — sirf trusted local use ke liye.
 
@@ -222,8 +225,8 @@ Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short descript
 | `AI_PROVIDER` | `gemini` ya `grok` (khali = auto) |
 | `GEMINI_API_KEY` / `GROK_API_KEY` | Provider API keys |
 | `GEMINI_MODEL` / `GROK_MODEL` | Chat model names |
-| `IMAGE_MODEL` | Gemini image model (default `gemini-2.5-flash-image`) |
-| `TTS_MODEL` | Gemini TTS model (default `gemini-2.5-flash-preview-tts`) |
+| `IMAGE_MODEL` / `IMAGE_MODELS` | Gemini image model (default `gemini-2.5-flash-image`) + optional comma-separated fallback models |
+| `TTS_MODEL` / `TTS_MODELS` | Gemini TTS model (default `gemini-2.5-flash-preview-tts`) + optional comma-separated fallback models |
 | `GITHUB_TOKEN` | Optional; GitHub tools enable karta hai |
 | `WORKSPACE_ROOT` | Sandbox root (default current dir) |
 | `GENERATED_DIR` / `MEMORY_DIR` / `SKILLS_DIR` | Optional folder overrides |
@@ -235,11 +238,22 @@ Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short descript
 | `ACCESS_TOKEN` / `AGENT_TOKEN` | Web UI/API auth token |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional Google OAuth login |
 | `AUTH_DISABLED` | `1` = disable auth (only if you know what you're doing) |
-| `BRAVE_API_KEY` / `TAVILY_API_KEY` | Optional search keys (DuckDuckGo free fallback) |
+| `WEB_SEARCH_PROVIDER` | `auto` (default), `ddg`, `bing`, `wikipedia`, `brave` ya `tavily` |
+| `WEB_SEARCH_REGION` | Optional search/news region hint (e.g. `en-IN`, `en-US`) |
+| `BRAVE_API_KEY` / `TAVILY_API_KEY` | Optional search keys (free DDG → Bing → Wikipedia fallback works without keys) |
 | `SECURITY_ALLOWED_TARGETS` | Comma-separated authorized domains/wildcards (default `rozhost.in,*.rozhost.in`) |
 | `PORT`, `HOST` | Server bind settings |
 
-`GITHUB_TOKEN` na ho to GitHub tools clear error return karte hain. `generate_image` / `text_to_speech` ke liye `GEMINI_API_KEY` chahiye; Grok-only setup me clear error aata hai.
+`GITHUB_TOKEN` na ho to `github_list_repos` / `github_write_file` clear error dete hain, lekin public repo reads/commits anonymous kaam karte hain (rate-limited). `generate_image` / `text_to_speech` ke liye `GEMINI_API_KEY` chahiye; Grok-only setup me clear error aata hai. Agar ek Gemini image/TTS model unavailable ya quota-limited ho, tool fallback model names try karta hai.
+
+### 🌐 Web tools
+
+- **Web panel** UI topbar me **Web** button ke andar sab web tools, options aur example prompts documented hain.
+- `web_search` free chain: DuckDuckGo HTML/Lite (browser headers, POST+GET) → Bing HTML → Wikipedia API; agar `BRAVE_API_KEY` / `TAVILY_API_KEY` set hain to pehle paid provider try hota hai aur fail hone par free chain par fallback hota hai. `WEB_SEARCH_PROVIDER=auto|ddg|bing|wikipedia|brave|tavily` se force kar sakte ho.
+- `web_search` options: `site` (site: filter), `region` (e.g. `en-IN`), `max_results` / `count` (1–10).
+- `web_news_search`: Bing News RSS → Google News RSS → general web fallback.
+- `web_image_search`: Wikimedia Commons API → Openverse API.
+- `web_fetch`: manual redirect validation (SSRF guard har hop par), browser User-Agent, charset detection (header/meta), 2MB body cap, timeout, HTML→markdown cleanup, PDF text extraction (`application/pdf` ya `%PDF-` magic).
 
 ---
 
@@ -257,7 +271,7 @@ npm test
 node --check server.js
 ```
 
-Tests mock provider use karte hain — koi API key nahi chahiye. New tools (memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS, prompt, branding, ZIP/file delivery + files API, automation cron/store/scheduler, subagent profiles) sab cover hain.
+Tests mock provider use karte hain — koi API key nahi chahiye. 119 tests cover memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS fallback, web search provider fallback/news/images/web_fetch PDF+charset+redirects, prompt, branding, ZIP/file delivery + files API, automation cron/store/scheduler, subagent profiles, aur full SSE approve/deny approval cycles (single-flight, pending clear).
 
 ---
 

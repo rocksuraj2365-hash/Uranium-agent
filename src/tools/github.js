@@ -27,19 +27,25 @@ function encodePath(value) {
   return value.split('/').map(encodeURIComponent).join('/');
 }
 
-async function ghFetch(config, fetchImpl, url, options = {}) {
-  const token = requireToken(config);
-  const res = await fetchImpl(url, {
-    ...options,
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${token}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'MaxAI-Agent',
-      ...(options.headers || {}),
-    },
-    signal: AbortSignal.timeout(config.requestTimeoutMs || 30000),
-  });
+async function ghFetch(config, fetchImpl, url, options = {}, { requireAuth = false } = {}) {
+  const token = String(config?.githubToken || '').trim();
+  if (requireAuth && !token) requireToken(config);
+  let res;
+  try {
+    res = await fetchImpl(url, {
+      ...options,
+      headers: {
+        Accept: 'application/vnd.github+json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'MaxAI-Agent',
+        ...(options.headers || {}),
+      },
+      signal: AbortSignal.timeout(config.requestTimeoutMs || 30000),
+    });
+  } catch (err) {
+    throw new Error(`GitHub API request failed: ${err?.message || err}`);
+  }
   const text = await res.text();
   let data = null;
   try {
@@ -49,14 +55,19 @@ async function ghFetch(config, fetchImpl, url, options = {}) {
   }
   if (!res.ok) {
     const message = data?.message || text.slice(0, 300) || `HTTP ${res.status}`;
-    throw new Error(`GitHub API error (HTTP ${res.status}): ${message}`);
+    const hint =
+      res.status === 401 ? ' (check GITHUB_TOKEN)'
+      : res.status === 403 && /rate limit/i.test(message) ? ' (rate limit — set GITHUB_TOKEN or try later)'
+      : res.status === 404 ? ' (repo/path/ref not found, or private repo needs GITHUB_TOKEN)'
+      : '';
+    throw new Error(`GitHub API error (HTTP ${res.status}): ${message}${hint}`);
   }
   return data;
 }
 
 export async function githubListRepos(config, { per_page, fetchImpl = globalThis.fetch } = {}) {
   const n = Math.max(1, Math.min(Number(per_page) || 20, 100));
-  const data = await ghFetch(config, fetchImpl, `${API}/user/repos?sort=updated&per_page=${n}`);
+  const data = await ghFetch(config, fetchImpl, `${API}/user/repos?sort=updated&per_page=${n}`, {}, { requireAuth: true });
   const repos = Array.isArray(data) ? data : [];
   if (repos.length === 0) return 'No repositories found for this token.';
   return repos
@@ -97,7 +108,7 @@ export async function githubWriteFile(config, { repo, path: filePath, content, m
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
+  }, { requireAuth: true });
   const commitSha = data?.commit?.sha || '';
   const url = data?.commit?.html_url || '';
   return `Committed ${full}/${clean}${branch ? ` on ${branch}` : ''} — commit ${commitSha}${url ? ` (${url})` : ''}`;

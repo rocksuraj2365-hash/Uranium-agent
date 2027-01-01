@@ -1,4 +1,6 @@
 // SSRF guard: blocks localhost, private/link-local IPs and non-http(s) schemes.
+import dns from 'node:dns/promises';
+import net from 'node:net';
 function ipv4IsPrivate(host) {
   const parts = host.split('.').map((p) => Number(p));
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
@@ -44,6 +46,25 @@ export function assertPublicUrl(input) {
   }
   if (isPrivateHost(parsed.hostname)) {
     throw new Error('Refusing to fetch localhost/private network addresses.');
+  }
+  return parsed;
+}
+
+/** Extra SSRF protection: reject hostnames that resolve to private/link-local IPs. */
+export async function assertPublicUrlResolved(input) {
+  const parsed = assertPublicUrl(input);
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) return parsed;
+  try {
+    const rows = await dns.lookup(host, { all: true });
+    for (const row of rows) {
+      if (row?.address && isPrivateHost(row.address)) {
+        throw new Error('Refusing to fetch a hostname that resolves to a private network address.');
+      }
+    }
+  } catch (err) {
+    if (/^Refusing to fetch/.test(String(err?.message || ''))) throw err;
+    // DNS lookup failures are left for fetch to report; do not block on resolver errors.
   }
   return parsed;
 }

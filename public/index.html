@@ -45,6 +45,7 @@
             <div id="chatTitle" class="chat-title">New chat</div>
             <div id="chatSub" class="chat-sub">tools · memory · subagents</div>
           </div>
+          <button id="webBtn" class="btn btn-ghost topbar-btn" type="button" title="Web tools">🌐 <span class="topbar-btn-label">Web</span></button>
           <button id="filesBtn" class="btn btn-ghost topbar-btn" type="button" title="Generated files">📁 <span class="topbar-btn-label">Files</span></button>
           <button id="autoBtn" class="btn btn-ghost topbar-btn" type="button" title="Automations">⏰ <span class="topbar-btn-label">Automations</span></button>
           <button id="logoutBtn" class="btn btn-ghost logout-btn hidden" type="button" title="Log out">Logout</button>
@@ -101,6 +102,30 @@
         </div>
         <div id="filesList" class="files-list">
           <div class="empty-hint">No generated files yet.</div>
+        </div>
+      </aside>
+
+      <aside id="webPanel" class="drawer hidden" aria-label="Web tools">
+        <div class="drawer-head">
+          <div>
+            <div class="drawer-title">🌐 Web tools</div>
+            <div class="drawer-sub">Search, news, images and clean page fetch</div>
+          </div>
+          <button id="webClose" class="icon-close" type="button" aria-label="Close web panel">✕</button>
+        </div>
+        <div class="web-help">
+          <div class="web-tool"><b>web_search</b> — automatic fallback: DuckDuckGo → Bing → Wikipedia → Brave/Tavily (if keys set). Options: <code>site</code>, <code>region</code>, <code>max_results</code> (1–10).</div>
+          <div class="web-tool"><b>web_news_search</b> — recent news via Bing News RSS / Google News RSS, with web-search fallback.</div>
+          <div class="web-tool"><b>web_image_search</b> — free images from Wikimedia Commons / Openverse.</div>
+          <div class="web-tool"><b>web_fetch</b> — clean markdown-ish page text; follows redirects, handles charsets, caps size/time and extracts PDF text.</div>
+          <div class="web-tool"><b>http_request</b> — direct GET/POST/PUT/PATCH/DELETE to public URLs (SSRF guard; non-GET needs approval).</div>
+          <div class="web-note">Server env: <code>WEB_SEARCH_PROVIDER=auto|ddg|bing|wikipedia|brave|tavily</code>, optional <code>BRAVE_API_KEY</code> / <code>TAVILY_API_KEY</code>. No paid key required for free providers.</div>
+          <div class="web-examples">
+            <div class="web-note">Try asking:</div>
+            <button class="chip web-chip" data-prompt="Search the web for the latest Node.js LTS release news and summarise top 3 results.">Latest Node.js news</button>
+            <button class="chip web-chip" data-prompt="Search news about AI regulation in India and list the top 5 with dates and links.">AI news India</button>
+            <button class="chip web-chip" data-prompt="Find free images of red apples and share the image URLs.">Find images</button>
+          </div>
         </div>
       </aside>
 

@@ -25,6 +25,9 @@
     srStatus: $('srStatus'),
     filesBtn: $('filesBtn'),
     autoBtn: $('autoBtn'),
+    webBtn: $('webBtn'),
+    webPanel: $('webPanel'),
+    webClose: $('webClose'),
     panelBackdrop: $('panelBackdrop'),
     filesPanel: $('filesPanel'),
     filesClose: $('filesClose'),
@@ -165,10 +168,14 @@
   async function streamChat(path, payload, onEvent) {
     const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream' };
     if (state.token) headers['x-agent-token'] = state.token;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 180000);
     let res;
     try {
-      res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(payload) });
-    } catch {
+      res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(payload), signal: controller.signal });
+    } catch (err) {
+      clearTimeout(timer);
+      if (err?.name === 'AbortError') throw new Error('Request timeout ho gaya (180s). Dobara try karo.');
       throw new Error('Server se connect nahi ho paya. Is `node server.js` chal raha hai?');
     }
     if (!res.ok) {
@@ -186,6 +193,7 @@
     }
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('text/event-stream') || !res.body) {
+      clearTimeout(timer);
       return res.json();
     }
     const reader = res.body.getReader();
@@ -229,8 +237,10 @@
       } catch {
         /* ignore */
       }
+      if (err?.name === 'AbortError') throw new Error('Request timeout ho gaya (180s). Dobara try karo.');
       throw err;
     } finally {
+      clearTimeout(timer);
       try {
         reader.releaseLock();
       } catch {
@@ -455,6 +465,7 @@
   function closePanels() {
     els.filesPanel.classList.add('hidden');
     els.automationsPanel.classList.add('hidden');
+    if (els.webPanel) els.webPanel.classList.add('hidden');
     els.panelBackdrop.classList.add('hidden');
   }
 
@@ -463,6 +474,8 @@
     if (which === 'files') {
       els.filesPanel.classList.remove('hidden');
       loadFiles();
+    } else if (which === 'web') {
+      if (els.webPanel) els.webPanel.classList.remove('hidden');
     } else {
       els.automationsPanel.classList.remove('hidden');
       loadAutomations();
@@ -722,6 +735,12 @@
       if (ev.summary && /generated\//.test(String(ev.summary))) loadFiles();
       setSrStatus(state.live.status);
       syncLive();
+    } else if (ev.type === 'approval_resolved') {
+      if (state.pendingApproval && (!ev.id || state.pendingApproval.id === ev.id)) {
+        state.pendingApproval = null;
+        renderApproval();
+        updateComposerState();
+      }
     } else if (ev.type === 'approval_required') {
       state.live.status = 'Aapke approval ka intezaar hai...';
       if (ev.approval) state.pendingApproval = ev.approval;
@@ -963,11 +982,34 @@
     }
   }
 
+  async function reloadSessionAfterError(fallbackApproval = null) {
+    try {
+      if (!state.sessionId) return;
+      const data = await api(`/api/sessions/${encodeURIComponent(state.sessionId)}`);
+      const s = data.session;
+      state.messages = s.messages || [];
+      state.pendingApproval = s.pending
+        ? {
+            id: s.pending.id,
+            toolCallId: s.pending.toolCallId,
+            name: s.pending.name,
+            args: s.pending.args,
+            description: s.pending.description,
+            reasons: s.pending.reasons,
+          }
+        : null;
+    } catch {
+      if (fallbackApproval && !state.pendingApproval) state.pendingApproval = fallbackApproval;
+    }
+  }
+
   async function decide(approved) {
     const a = state.pendingApproval;
     if (!a || state.busy) return;
     state.busy = true;
     state.error = null;
+    // Hide the approval card immediately so it never stays stuck after Approve/Deny.
+    state.pendingApproval = null;
     state.live = {
       status: approved ? 'Approval de diya — tool chala raha hoon...' : 'Action deny kar diya...',
       tools: [],
@@ -993,6 +1035,7 @@
       state.busy = false;
       state.live = null;
       state.error = err.message;
+      await reloadSessionAfterError(a);
       els.statusDot.className = 'status-dot err';
       refresh();
     }
@@ -1078,8 +1121,17 @@
 
   if (els.filesBtn) els.filesBtn.addEventListener('click', () => openPanel('files'));
   if (els.autoBtn) els.autoBtn.addEventListener('click', () => openPanel('automations'));
+  if (els.webBtn) els.webBtn.addEventListener('click', () => openPanel('web'));
   if (els.filesClose) els.filesClose.addEventListener('click', closePanels);
   if (els.autoClose) els.autoClose.addEventListener('click', closePanels);
+  if (els.webClose) els.webClose.addEventListener('click', closePanels);
+  document.querySelectorAll('.web-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      closePanels();
+      const prompt = chip.getAttribute('data-prompt');
+      if (prompt) sendMessage(prompt);
+    });
+  });
   if (els.panelBackdrop) els.panelBackdrop.addEventListener('click', closePanels);
   if (els.filesRefresh) els.filesRefresh.addEventListener('click', loadFiles);
   if (els.automationForm) {

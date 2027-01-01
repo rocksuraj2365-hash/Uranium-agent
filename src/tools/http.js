@@ -1,5 +1,5 @@
 // Generic http_request tool with SSRF guard and manual redirect validation.
-import { assertPublicUrl } from './net-guard.js';
+import { assertPublicUrl, assertPublicUrlResolved } from './net-guard.js';
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 MaxAI/1.0';
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
@@ -9,7 +9,7 @@ export async function httpRequest(args = {}, { fetchImpl = globalThis.fetch, tim
   if (!ALLOWED_METHODS.has(method)) {
     throw new Error('method must be one of GET, POST, PUT, PATCH, DELETE, HEAD.');
   }
-  let current = assertPublicUrl(args.url);
+  let current = await assertPublicUrlResolved(args.url);
   const maxChars = Math.max(200, Math.min(Number(args.max_chars) || 8000, 30000));
 
   const headers = { 'User-Agent': UA, Accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.5' };
@@ -44,7 +44,7 @@ export async function httpRequest(args = {}, { fetchImpl = globalThis.fetch, tim
       const location = res.headers?.get?.('location');
       if (!location) break;
       if (hop === 3) throw new Error('Too many redirects.');
-      current = assertPublicUrl(new URL(location, current).href);
+      current = await assertPublicUrlResolved(new URL(location, current).href);
       continue;
     }
     break;

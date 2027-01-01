@@ -4,7 +4,7 @@ import { readFile, writeFile, editFile, deleteFile, listDir, grep, find } from '
 import { createZipTool, listGeneratedFilesTool } from './files.js';
 import { AUTOMATION_TOOL_DEFINITIONS, createAutomationHandlers } from './automations.js';
 import { SUBAGENT_PROFILE_TOOL_DEFINITIONS, createSubagentProfileHandlers } from './subagents.js';
-import { webSearch, webFetch } from './web.js';
+import { webSearch, webFetch, webNewsSearch, webImageSearch } from './web.js';
 import { remember, recall } from './memory.js';
 import { rememberFact, recallFacts, updateProfile, readMemoryIndex } from './memory-wiki.js';
 import { todoWrite, todoRead } from './todo.js';
@@ -131,16 +131,40 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'web_search',
-    'Search the web. Uses Tavily/Brave if an API key is configured, otherwise free DuckDuckGo HTML (no key needed).',
+    'Search the web with automatic provider fallback (DuckDuckGo, Bing, Wikipedia, then Brave/Tavily when API keys are set). Supports site filter, region and max_results. No paid key required.',
     {
       query: { type: 'string', description: 'Search query.' },
       count: { type: 'integer', description: 'Number of results (1-10, default 5).' },
+      max_results: { type: 'integer', description: 'Alias for count (1-10).' },
+      site: { type: 'string', description: 'Optional site filter, e.g. "nodejs.org" (adds site: to query).' },
+      region: { type: 'string', description: 'Optional region/market hint, e.g. "en-US" or "en-IN".' },
+    },
+    ['query']
+  ),
+  fn(
+    'web_news_search',
+    'Search recent news via Bing News RSS / Google News RSS, with a general web search fallback. Returns title, link, date and snippet.',
+    {
+      query: { type: 'string', description: 'News search query.' },
+      count: { type: 'integer', description: 'Number of results (1-10, default 5).' },
+      max_results: { type: 'integer', description: 'Alias for count (1-10).' },
+      region: { type: 'string', description: 'Optional region, e.g. "en-IN" or "en-US".' },
+    },
+    ['query']
+  ),
+  fn(
+    'web_image_search',
+    'Search free-license images (Wikimedia Commons, then Openverse) and return image URLs with source pages. No API key required.',
+    {
+      query: { type: 'string', description: 'Image search query.' },
+      count: { type: 'integer', description: 'Number of results (1-12, default 6).' },
+      max_results: { type: 'integer', description: 'Alias for count (1-12).' },
     },
     ['query']
   ),
   fn(
     'web_fetch',
-    'Fetch a public web page and return clean markdown-ish text (links, headings, lists and tables preserved). Blocks localhost/private IPs.',
+    'Fetch a public web page and return clean markdown-ish text (links, headings, lists and tables preserved). Follows redirects safely, handles charsets, caps size/time and extracts text from PDFs. Blocks localhost/private IPs.',
     {
       url: { type: 'string', description: 'Absolute http(s) URL.' },
       max_chars: { type: 'integer', description: 'Max characters to return (default 12000).' },
@@ -342,7 +366,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'github_read_file',
-    'Read a file (or list a directory) from a GitHub repository using GITHUB_TOKEN.',
+    'Read a file (or list a directory) from a GitHub repository. Works anonymously for public repos; set GITHUB_TOKEN for private repos and higher rate limits.',
     {
       repo: { type: 'string', description: 'Repository as "owner/name".' },
       path: { type: 'string', description: 'File or directory path in the repo.' },
@@ -365,7 +389,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'github_list_commits',
-    'List recent commits of a GitHub repository.',
+    'List recent commits of a GitHub repository. Works anonymously for public repos; set GITHUB_TOKEN for private repos.',
     {
       repo: { type: 'string', description: 'Repository as "owner/name".' },
       per_page: { type: 'integer', description: 'Number of commits (1-50, default 10).' },
@@ -489,7 +513,31 @@ export function createToolkit({ config, runSubagent, runAutomationNow, fetchImpl
       return listGeneratedFilesTool(config.generatedDir);
     },
     async web_search(args) {
-      return webSearch(args.query, { count: args.count, config, fetchImpl });
+      return webSearch(args.query, {
+        count: args.count,
+        max_results: args.max_results,
+        site: args.site,
+        region: args.region || config.webSearchRegion || undefined,
+        config,
+        fetchImpl,
+      });
+    },
+    async web_news_search(args) {
+      return webNewsSearch(args.query, {
+        count: args.count,
+        max_results: args.max_results,
+        region: args.region || config.webSearchRegion || undefined,
+        config,
+        fetchImpl,
+      });
+    },
+    async web_image_search(args) {
+      return webImageSearch(args.query, {
+        count: args.count,
+        max_results: args.max_results,
+        config,
+        fetchImpl,
+      });
     },
     async web_fetch(args) {
       return webFetch(args.url, { maxChars: args.max_chars || 12000, fetchImpl });

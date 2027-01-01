@@ -177,9 +177,21 @@ function startEventStream(res) {
   });
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
   let closed = false;
+  let ping = null;
   res.on('close', () => {
     closed = true;
+    if (ping) clearInterval(ping);
   });
+  // Keep SSE connections alive through proxies (Render/Cloudflare) during long tool/model calls.
+  ping = setInterval(() => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      closed = true;
+    }
+  }, 15000);
+  if (typeof ping.unref === 'function') ping.unref();
   return {
     send(event) {
       if (closed || res.writableEnded) return;
@@ -190,6 +202,7 @@ function startEventStream(res) {
       }
     },
     end() {
+      if (ping) clearInterval(ping);
       if (closed || res.writableEnded) return;
       try {
         res.end();
