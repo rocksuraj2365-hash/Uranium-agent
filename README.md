@@ -57,7 +57,7 @@ node server.js
 ```env
 AI_PROVIDER=gemini
 GEMINI_API_KEY=AIza...your-key
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 ### Grok (xAI) example
@@ -171,7 +171,7 @@ curl -s http://localhost:3000/api/chat \
 | `AI_PROVIDER` | auto | `gemini` ya `grok` |
 | `GEMINI_API_KEY` | — | Google AI Studio key |
 | `GROK_API_KEY` | — | xAI key |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model name |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model name |
 | `GROK_MODEL` | `grok-4` | Grok model name (e.g. `grok-3`) |
 | `GEMINI_BASE_URL` / `GROK_BASE_URL` | official URLs | Override only if needed |
 | `STREAM` | `0` | `1` = stream assistant text |

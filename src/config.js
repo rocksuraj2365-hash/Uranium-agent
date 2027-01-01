@@ -6,7 +6,7 @@ export const DEFAULT_BASE_URLS = {
 };
 
 export const DEFAULT_MODELS = {
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-3.5-flash-lite',
   grok: 'grok-4',
 };
 

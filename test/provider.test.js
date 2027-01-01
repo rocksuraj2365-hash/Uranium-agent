@@ -20,7 +20,7 @@ test('resolveProvider auto-selects gemini when only GEMINI_API_KEY is set', () =
   const p = resolveProvider({ GEMINI_API_KEY: 'g-key' });
   assert.equal(p.provider, 'gemini');
   assert.equal(p.baseUrl, DEFAULT_BASE_URLS.gemini);
-  assert.equal(p.model, 'gemini-2.5-flash');
+  assert.equal(p.model, 'gemini-3.5-flash-lite');
   assert.equal(p.apiKey, 'g-key');
 });
 
@@ -60,9 +60,9 @@ test('loadConfig applies defaults and flags', () => {
 
 test('buildPayload sends OpenAI-compatible fields only', () => {
   const tools = [{ type: 'function', function: { name: 'bash', parameters: { type: 'object' } } }];
-  const payload = buildPayload({ model: 'gemini-2.5-flash', messages: [{ role: 'user', content: 'hi' }], tools, stream: false });
+  const payload = buildPayload({ model: 'gemini-3.5-flash-lite', messages: [{ role: 'user', content: 'hi' }], tools, stream: false });
   assert.deepEqual(Object.keys(payload).sort(), ['messages', 'model', 'stream', 'tool_choice', 'tools']);
-  assert.equal(payload.model, 'gemini-2.5-flash');
+  assert.equal(payload.model, 'gemini-3.5-flash-lite');
   assert.equal(payload.stream, false);
   assert.equal(payload.tool_choice, 'auto');
   assert.equal(payload.tools.length, 1);
