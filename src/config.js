@@ -67,6 +67,14 @@ export function resolveProvider(env = {}) {
 export function loadConfig(env = process.env) {
   const cwd = process.cwd();
   const workspaceRoot = path.resolve(env.WORKSPACE_ROOT || cwd);
+  const googleClientId = String(env.GOOGLE_CLIENT_ID || '').trim();
+  const googleClientSecret = String(env.GOOGLE_CLIENT_SECRET || '').trim();
+  const googleRedirectUri = String(env.GOOGLE_REDIRECT_URI || '').trim();
+  const allowedEmailsRaw = String(env.ALLOWED_EMAILS || '').trim() || 'rocksuraj2365@gmail.com';
+  const allowedEmails = allowedEmailsRaw
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
   let providerInfo = null;
   let providerError = null;
   try {
@@ -97,6 +105,11 @@ export function loadConfig(env = process.env) {
     agentToken: String(env.AGENT_TOKEN || '').trim(),
     // ACCESS_TOKEN is the primary auth secret; AGENT_TOKEN remains a legacy alias.
     authToken: String(env.ACCESS_TOKEN || env.AGENT_TOKEN || '').trim(),
+    googleClientId,
+    googleClientSecret,
+    googleRedirectUri,
+    googleEnabled: Boolean(googleClientId && googleClientSecret),
+    allowedEmails,
     isProduction: env.NODE_ENV === 'production' || Boolean(env.RENDER && !['0', 'false'].includes(String(env.RENDER).toLowerCase())),
     provider: providerInfo,
     providerError,

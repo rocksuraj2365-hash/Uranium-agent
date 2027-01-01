@@ -9,7 +9,19 @@ import { loadConfig } from './src/config.js';
 import { createProvider, ProviderError } from './src/provider.js';
 import { SessionStore } from './src/sessions.js';
 import { createAgent, PENDING } from './src/agent.js';
-import { createAuth, getClientIp } from './src/auth.js';
+import { createAuth, getClientIp, parseCookies } from './src/auth.js';
+import {
+  GoogleOAuthError,
+  OAUTH_STATE_COOKIE,
+  buildGoogleAuthUrl,
+  clearOAuthStateCookie,
+  createOAuthState,
+  exchangeGoogleCode,
+  oauthStateCookie,
+  resolveGoogleRedirectUri,
+  verifyGoogleIdToken,
+  verifyOAuthState,
+} from './src/google-oauth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -46,9 +58,26 @@ function sendHtml(res, status, html, extraHeaders = {}) {
   res.end(html);
 }
 
-function redirect(res, location) {
-  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
+function redirect(res, location, extraHeaders = {}) {
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...extraHeaders });
   res.end();
+}
+
+function sendErrorPage(res, status, title, message, extraHeaders = {}) {
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Uranium Agent — ${title}</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0f14; color: #e6edf5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 24px; }
+  .card { max-width: 480px; width: 100%; background: #10161e; border: 1px solid #1f2a38; border-radius: 16px; padding: 28px; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+  .mark { font-size: 38px; filter: drop-shadow(0 0 16px rgba(126,231,135,.45)); }
+  h1 { font-size: 22px; margin: 10px 0 8px; }
+  p { color: #8b9bb0; line-height: 1.55; margin: 0 0 16px; }
+  a { display: inline-block; color: #0b0f14; background: #7ee787; text-decoration: none; font-weight: 600; border-radius: 10px; padding: 9px 14px; font-size: 13.5px; }
+</style></head>
+<body><div class="card"><div class="mark">⚡</div><h1>${title}</h1><p>${message}</p><a href="/login">Back to login</a></div></body></html>`;
+  return sendHtml(res, status, html, extraHeaders);
 }
 
 const FAIL_CLOSED_HTML = `<!doctype html>
@@ -63,14 +92,19 @@ const FAIL_CLOSED_HTML = `<!doctype html>
   p { color: #8b9bb0; line-height: 1.55; margin: 0 0 12px; }
   code { background: #151d28; border: 1px solid #1f2a38; border-radius: 6px; padding: 2px 6px; font-family: ui-monospace, Menlo, Consolas, monospace; color: #7ee787; }
 </style></head>
-<body><div class="card"><div class="mark">⚡</div><h1>ACCESS_TOKEN required</h1>
+<body><div class="card"><div class="mark">⚡</div><h1>Authentication required</h1>
 <p>This production deployment is locked down because authentication is not configured.</p>
-<p>Set <code>ACCESS_TOKEN</code> in the environment (for example on Render) and redeploy. Until then, all routes fail closed.</p>
+<p>Set <code>ACCESS_TOKEN</code> or <code>GOOGLE_CLIENT_ID</code> + <code>GOOGLE_CLIENT_SECRET</code> in the environment (for example on Render) and redeploy. Until then, all routes fail closed.</p>
 </div></body></html>`;
 
-function serveLoginPage(res) {
+function serveLoginPage(res, { googleLogin = false } = {}) {
   try {
-    const html = fs.readFileSync(path.join(PUBLIC_DIR, 'login.html'), 'utf8');
+    let html = fs.readFileSync(path.join(PUBLIC_DIR, 'login.html'), 'utf8');
+    const googleButton = googleLogin
+      ? `<a class="btn google-btn" href="/auth/google"><span class="google-mark">G</span> Sign in with Google</a>
+        <div class="login-divider"><span>or use access token</span></div>`
+      : '';
+    html = html.replace('<!-- GOOGLE_BUTTON -->', googleButton);
     return sendHtml(res, 200, html);
   } catch {
     return sendHtml(res, 500, 'Login page missing.');
@@ -134,13 +168,18 @@ function resultPayload(result) {
   };
 }
 
-export function createAppServer({ config, provider, store, agent }) {
+export function createAppServer({ config, provider, store, agent, fetchImpl = globalThis.fetch }) {
+  const authToken = config.authToken ?? config.accessToken ?? config.agentToken ?? '';
+  const googleEnabled =
+    config.googleEnabled ?? Boolean(config.googleClientId && config.googleClientSecret);
   const auth = createAuth({
-    token: config.authToken ?? config.accessToken ?? config.agentToken ?? '',
+    token: authToken,
+    sessionSecret: authToken || config.googleClientSecret || '',
+    googleEnabled,
     isProduction: config.isProduction ?? (process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER)),
   });
   if (!auth.enabled && !auth.failClosed) {
-    console.warn('⚠ ACCESS_TOKEN is not set — authentication is disabled (local development only).');
+    console.warn('⚠ ACCESS_TOKEN / Google OAuth is not set — authentication is disabled (local development only).');
   }
 
   return http.createServer(async (req, res) => {
@@ -156,7 +195,9 @@ export function createAppServer({ config, provider, store, agent }) {
           pathname === '/health' ||
           String(req.headers.accept || '').includes('application/json');
         if (wantsJson) {
-          return sendJson(res, 503, { error: 'Server authentication is not configured. Set ACCESS_TOKEN.' });
+          return sendJson(res, 503, {
+            error: 'Server authentication is not configured. Set ACCESS_TOKEN or Google OAuth credentials.',
+          });
         }
         return sendHtml(res, 503, FAIL_CLOSED_HTML);
       }
@@ -179,11 +220,109 @@ export function createAppServer({ config, provider, store, agent }) {
       if (method === 'GET' && pathname === '/login') {
         if (!auth.enabled) return redirect(res, '/');
         if (auth.hasValidCookie(req)) return redirect(res, '/');
-        return serveLoginPage(res);
+        return serveLoginPage(res, { googleLogin: Boolean(config.googleClientId) });
+      }
+
+      // Google OAuth (public): start consent flow and handle callback.
+      if (method === 'GET' && pathname === '/auth/google') {
+        if (!googleEnabled) {
+          return sendErrorPage(
+            res,
+            503,
+            'Google sign-in unavailable',
+            'Google OAuth is not configured on this server.'
+          );
+        }
+        const state = createOAuthState();
+        const redirectUri = resolveGoogleRedirectUri(req, config);
+        const location = buildGoogleAuthUrl({
+          clientId: config.googleClientId,
+          redirectUri,
+          state,
+        });
+        return redirect(res, location, { 'Set-Cookie': oauthStateCookie(req, state) });
+      }
+
+      if (method === 'GET' && pathname === '/auth/google/callback') {
+        const clearState = clearOAuthStateCookie(req);
+        if (!googleEnabled) {
+          return sendErrorPage(
+            res,
+            503,
+            'Google sign-in unavailable',
+            'Google OAuth is not configured on this server.',
+            { 'Set-Cookie': clearState }
+          );
+        }
+        const cookies = parseCookies(req.headers.cookie);
+        const cookieState = cookies[OAUTH_STATE_COOKIE] || '';
+        const queryState = url.searchParams.get('state') || '';
+        if (!verifyOAuthState(cookieState, queryState)) {
+          return sendErrorPage(
+            res,
+            400,
+            'Sign-in expired',
+            'Invalid or expired login state. Please try signing in with Google again.',
+            { 'Set-Cookie': clearState }
+          );
+        }
+        if (url.searchParams.get('error')) {
+          return sendErrorPage(
+            res,
+            400,
+            'Google sign-in cancelled',
+            'Google sign-in was cancelled or denied.',
+            { 'Set-Cookie': clearState }
+          );
+        }
+        const code = url.searchParams.get('code') || '';
+        if (!code) {
+          return sendErrorPage(res, 400, 'Sign-in failed', 'Missing authorization code.', {
+            'Set-Cookie': clearState,
+          });
+        }
+        try {
+          const redirectUri = resolveGoogleRedirectUri(req, config);
+          const idToken = await exchangeGoogleCode({
+            code,
+            clientId: config.googleClientId,
+            clientSecret: config.googleClientSecret,
+            redirectUri,
+            fetchImpl,
+          });
+          const profile = await verifyGoogleIdToken({
+            idToken,
+            clientId: config.googleClientId,
+            fetchImpl,
+          });
+          const allowed = Array.isArray(config.allowedEmails) ? config.allowedEmails : [];
+          if (!allowed.includes(profile.email)) {
+            return sendErrorPage(
+              res,
+              403,
+              'Access denied',
+              'This Google account is not allowed to access this app.',
+              { 'Set-Cookie': clearState }
+            );
+          }
+          return redirect(res, '/', {
+            'Set-Cookie': [clearState, auth.loginCookie(req)],
+          });
+        } catch (err) {
+          const reason = err instanceof GoogleOAuthError ? err.code : 'oauth_failed';
+          console.error(`[oauth] Google sign-in failed: ${reason}`);
+          return sendErrorPage(
+            res,
+            401,
+            'Sign-in failed',
+            'Could not verify your Google account. Please try again.',
+            { 'Set-Cookie': clearState }
+          );
+        }
       }
 
       if (method === 'POST' && pathname === '/api/login') {
-        if (!auth.enabled) return sendJson(res, 400, { error: 'Authentication is not configured.' });
+        if (!auth.tokenEnabled) return sendJson(res, 400, { error: 'Token login is not configured.' });
         const rate = auth.checkLoginRate(getClientIp(req));
         if (!rate.allowed) {
           return sendJson(

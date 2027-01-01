@@ -20,7 +20,7 @@ Chat UI + CLI, tool-calling loop, bash, file tools, web search/fetch, memory fil
 - **Sessions** — `./data/sessions/<id>.json` me persist hote hain, pending approval bhi — server restart ke baad bhi resume hota hai.
 - **Web UI** — dark, responsive, mobile-friendly chat page: session list, tool-call cards, approval buttons, streaming-style typing indicator.
 - **CLI** — one-shot `node cli.js "prompt"` ya interactive mode.
-- **Tests** — `npm test` (57 tests, mock provider, koi API key nahi chahiye).
+- **Tests** — `npm test` (72 tests, mock provider, koi API key nahi chahiye).
 
 ---
 
@@ -128,9 +128,11 @@ node server.js
 # default: http://127.0.0.1:3000
 ```
 
-Default bind `127.0.0.1` hai (sirf local). Bahar expose karna ho to `HOST=0.0.0.0` + `ACCESS_TOKEN=<random-secret>` set karo. Browser me `/login` par token daalo (30-day HttpOnly signed cookie milta hai) aur header me **Logout** button aa jayega. Scripts/CLI `/api/*` calls me `Authorization: Bearer <ACCESS_TOKEN>` bhej sakte hain (legacy `x-agent-token` bhi chalta hai). `GET /health`, `GET /login`, `POST /api/login`, `POST /api/logout` aur `/styles.css` public hain; baaki sab routes protected hain.
+Default bind `127.0.0.1` hai (sirf local). Bahar expose karna ho to `HOST=0.0.0.0` + `ACCESS_TOKEN=<random-secret>` set karo. Browser me `/login` par token daalo (30-day HttpOnly signed cookie milta hai) aur header me **Logout** button aa jayega. Scripts/CLI `/api/*` calls me `Authorization: Bearer <ACCESS_TOKEN>` bhej sakte hain (legacy `x-agent-token` bhi chalta hai). `GET /health`, `GET /login`, `POST /api/login`, `POST /api/logout`, `/auth/google*` aur `/styles.css` public hain; baaki sab routes protected hain.
 
-Production me (`NODE_ENV=production` ya Render) `ACCESS_TOKEN` set na ho to app **fail closed** karta hai — har route 503 deta hai (`ACCESS_TOKEN must be set`). Locally bina token ke app bina auth ke chalta hai (warning log hoti hai) — public internet par bina token ke mat kholo, bash tool ke paas shell access hai.
+**Google OAuth (optional):** `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set karo (Google Cloud Console me OAuth Web Client banao aur redirect URI `https://<host>/auth/google/callback` add karo). `/login` par **Sign in with Google** button aa jayega; sirf `ALLOWED_EMAILS` (comma-separated, default `rocksuraj2365@gmail.com`) wale accounts allowed hain. `GOOGLE_REDIRECT_URI` optional hai (default `https://<request host>/auth/google/callback`). Login state CSRF ke liye 10-min HttpOnly cookie me rehta hai; id_token Google tokeninfo se verify hota hai (`aud`, `email_verified`) aur same signed session cookie set hoti hai.
+
+Production me (`NODE_ENV=production` ya Render) `ACCESS_TOKEN` **ya** `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` me se koi bhi configured na ho to app **fail closed** karta hai — har route 503 deta hai. Locally bina auth ke app chalta hai (warning log hoti hai) — public internet par bina auth ke mat kholo, bash tool ke paas shell access hai.
 
 ### Endpoints
 
@@ -146,6 +148,8 @@ Production me (`NODE_ENV=production` ya Render) `ACCESS_TOKEN` set na ho to app 
 | `GET` | `/login` | Login page (public) |
 | `POST` | `/api/login` | `{ token }` → sets 30-day HttpOnly signed cookie (rate-limited: 10 attempts / IP / 10 min) |
 | `POST` | `/api/logout` | Clears auth cookie |
+| `GET` | `/auth/google` | Starts Google OAuth consent (state cookie + redirect) |
+| `GET` | `/auth/google/callback` | Validates state + code, checks allowlist, sets session cookie |
 
 `status` values: `done`, `pending_approval`, `max_iterations`.
 
@@ -179,8 +183,12 @@ curl -s http://localhost:3000/api/chat \
 | `MAX_CONTEXT_CHARS` | `120000` | Old turns trim threshold |
 | `AUTO_APPROVE` | `0` | `1` = risky bash bina approval (⚠️) |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Server bind |
-| `ACCESS_TOKEN` | empty | Auth token for UI + API. Required in production (fail closed 503 if missing). Generate with `openssl rand -hex 32`. |
+| `ACCESS_TOKEN` | empty | Auth token for UI + API. Production needs this OR Google OAuth. Generate with `openssl rand -hex 32`. |
 | `AGENT_TOKEN` | empty | Legacy alias for `ACCESS_TOKEN` (still accepted) |
+| `GOOGLE_CLIENT_ID` | empty | Google OAuth Web Client ID (enables Google sign-in with secret) |
+| `GOOGLE_CLIENT_SECRET` | empty | Google OAuth Web Client secret |
+| `GOOGLE_REDIRECT_URI` | `https://<host>/auth/google/callback` | Optional OAuth redirect URI override |
+| `ALLOWED_EMAILS` | `rocksuraj2365@gmail.com` | Comma-separated Google email allowlist |
 | `BRAVE_API_KEY` / `TAVILY_API_KEY` | empty | Optional better web search |
 | `ENABLE_IMAGE_TOOL` | `0` | `1` = Grok image generation tool |
 
@@ -189,7 +197,7 @@ curl -s http://localhost:3000/api/chat \
 ## 🧪 Tests
 
 ```bash
-npm test          # 57 tests, mock provider — koi API key nahi chahiye
+npm test          # 72 tests, mock provider — koi API key nahi chahiye
 npm run check     # node --check on cli.js + server.js
 ```
 
@@ -201,6 +209,7 @@ Kya cover hota hai:
 - **Sessions** — CRUD, persistence, invalid ids.
 - **Server** — `/health`, static UI, chat/sessions/approve endpoints, missing-provider 503.
 - **Auth** — no token → 401/redirect, login wrong/right, signed cookie auth, bearer auth, `/health` public, logout, login rate limit (429), production fail-closed 503.
+- **Google OAuth** — consent redirect + state cookie, callback CSRF state rejection, code exchange + tokeninfo verification, allowlist accept/reject, email_verified/aud checks, Google-only production mode.
 
 Real API ke saath manual smoke test ke liye `.env` me apni key daalo aur chalao:
 
@@ -229,6 +238,7 @@ uranium-agent/
 ├── src/
 │   ├── agent.js           # agent loop, approval pause/resume, subagents
 │   ├── auth.js            # signed cookie sessions, bearer auth, login rate limit
+│   ├── google-oauth.js    # Google OAuth consent, token exchange, id_token verification
 │   ├── config.js          # env -> config, provider auto-select
 │   ├── env.js             # tiny .env parser
 │   ├── prompt.js          # system prompt
@@ -251,6 +261,8 @@ uranium-agent/
     ├── tools.test.js
     ├── agent.test.js
     ├── sessions.test.js
+    ├── auth.test.js
+    ├── google-auth.test.js
     └── server.test.js
 ```
 
@@ -263,7 +275,7 @@ uranium-agent/
 - **Secrets:** `.env` gitignored; app keys log nahi karta; bash child env se secret-looking variables strip hote hain.
 - **Web fetch:** sirf `http/https` public hosts; localhost aur private IP ranges blocked (basic SSRF guard).
 - **Output caps:** bash output, tool results, web pages, context — sab limited hain.
-- **Auth:** `ACCESS_TOKEN` set karo (production me mandatory — warna 503 fail closed). Browser `/login` se signed HttpOnly cookie (30 days), API scripts `Authorization: Bearer <ACCESS_TOKEN>`. Login 10 attempts / IP / 10 min tak limited hai.
+- **Auth:** `ACCESS_TOKEN` ya Google OAuth (`GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`) set karo (production me ek mandatory — warna 503 fail closed). Browser `/login` se signed HttpOnly cookie (30 days), API scripts `Authorization: Bearer <ACCESS_TOKEN>`. Login 10 attempts / IP / 10 min tak limited hai. Google login sirf `ALLOWED_EMAILS` wale accounts ke liye hai.
 - **Limits:** ye ek single-user personal agent hai, multi-user hardened server nahi. Public deploy par `ACCESS_TOKEN` + HTTPS (Render) use karo, aur `AUTO_APPROVE=1` kabhi public par mat chalao.
 
 ---

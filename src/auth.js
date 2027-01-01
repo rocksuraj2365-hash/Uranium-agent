@@ -45,13 +45,21 @@ export function getClientIp(req) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
-export function createAuth({ token = '', isProduction = false, now = () => Date.now() } = {}) {
-  const enabled = Boolean(token);
+export function createAuth({
+  token = '',
+  sessionSecret = token,
+  googleEnabled = false,
+  isProduction = false,
+  now = () => Date.now(),
+} = {}) {
+  const tokenEnabled = Boolean(token);
+  const enabled = tokenEnabled || Boolean(googleEnabled);
+  const signingSecret = sessionSecret || token;
   const failClosed = !enabled && isProduction;
   const loginAttempts = new Map();
 
   function sign(expiry) {
-    return crypto.createHmac('sha256', token).update(`uranium-auth:${expiry}`).digest('base64url');
+    return crypto.createHmac('sha256', signingSecret).update(`uranium-auth:${expiry}`).digest('base64url');
   }
 
   function issueCookieValue() {
@@ -93,7 +101,7 @@ export function createAuth({ token = '', isProduction = false, now = () => Date.
   function isAuthenticated(req, { allowApiToken = false } = {}) {
     if (!enabled) return true;
     if (hasValidCookie(req)) return true;
-    if (allowApiToken) {
+    if (allowApiToken && tokenEnabled) {
       const authHeader = String(req.headers.authorization || '');
       const match = authHeader.match(/^Bearer\s+(.+)$/i);
       if (match && safeEqual(match[1].trim(), token)) return true;
@@ -120,6 +128,8 @@ export function createAuth({ token = '', isProduction = false, now = () => Date.
 
   return {
     enabled,
+    tokenEnabled,
+    googleEnabled: Boolean(googleEnabled),
     failClosed,
     token,
     safeEqual,
