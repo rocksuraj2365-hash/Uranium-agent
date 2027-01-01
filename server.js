@@ -29,6 +29,7 @@ import {
   readSkillFile,
 } from './src/wiki.js';
 import { SubagentProfileStore } from './src/subagent-profiles.js';
+import { HostingStore, HostingError, resolvePublicBase } from './src/hosting.js';
 import { AutomationStore, createScheduler, runAutomationNow, formatAutomation } from './src/automations.js';
 import {
   GoogleOAuthError,
@@ -46,6 +47,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_SITE_BODY_BYTES = 40 * 1024 * 1024;
 let PKG_VERSION = '1.0.0';
 try {
   PKG_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || PKG_VERSION;
@@ -221,13 +223,13 @@ function serveLoginPage(res, { googleLogin = false } = {}) {
   }
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         reject(Object.assign(new Error('Request body too large.'), { statusCode: 413 }));
         req.destroy();
         return;
@@ -245,6 +247,78 @@ function readJsonBody(req) {
     });
     req.on('error', reject);
   });
+}
+
+function requestOrigin(req) {
+  const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = forwarded || (req.socket && req.socket.encrypted ? 'https' : 'http');
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function serveHostedSitesIndex(res, hosting, publicBase) {
+  const sites = hosting.listSites();
+  const items = sites.length
+    ? sites
+        .map((site) => {
+          const href = `${publicBase}/sites/${site.slug}/`;
+          return `<li><a href="/sites/${encodeURIComponent(site.slug)}/">${escapeHtml(site.title)}</a> <code>/${escapeHtml(site.slug)}/</code> <span>${escapeHtml(site.updatedAt || '')}</span></li>`;
+        })
+        .join('\n')
+    : '<li class="muted">No sites hosted yet. Ask Max AI to build and host a website.</li>';
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Max AI — Hosted sites</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0b0f14; color: #e6edf5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 32px 18px; }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  p { color: #8b9bb0; margin: 0 0 20px; }
+  ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  li { background: #10161e; border: 1px solid #1f2a38; border-radius: 12px; padding: 14px 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  a { color: #7ee787; font-weight: 600; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { background: #151d28; border: 1px solid #1f2a38; border-radius: 6px; padding: 2px 6px; color: #8b9bb0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+  li span { color: #6b7a8c; font-size: 12px; margin-left: auto; }
+  .muted { color: #8b9bb0; }
+</style></head>
+<body><div class="wrap"><h1>🌍 Hosted sites</h1><p>Public static/SPA sites hosted by Max AI.</p><ul>${items}</ul></div></body></html>`;
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': Buffer.byteLength(html),
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(html);
+}
+
+function serveHostedSite(req, res, hosting, slug, restPath) {
+  let resolved;
+  try {
+    resolved = hosting.resolveRequest(slug, restPath);
+  } catch (err) {
+    if (err instanceof HostingError) {
+      res.writeHead(err.statusCode || 404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(err.statusCode === 403 ? 'Forbidden' : 'Not found');
+      return;
+    }
+    throw err;
+  }
+  const ext = path.extname(resolved.abs).toLowerCase();
+  const headers = {
+    'Content-Type': resolved.contentType,
+    'Content-Length': resolved.stat.size,
+    'Cache-Control': ext === '.html' || ext === '.htm' ? 'no-cache' : 'public, max-age=3600',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(resolved.abs).pipe(res);
 }
 
 function serveStatic(req, res, pathname) {
@@ -343,6 +417,13 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
   if (!auth.enabled && !auth.failClosed) {
     console.warn('⚠ ACCESS_TOKEN / Google OAuth is not set — authentication is disabled (local development only).');
   }
+  const hosting = new HostingStore({
+    workspaceRoot: config.workspaceRoot,
+    sitesDir: config.sitesDir,
+    dataFile: config.sitesFile,
+    env: config.env || process.env,
+    fetchImpl,
+  });
 
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -351,6 +432,30 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
 
     try {
       applyRuntimeSettings(config);
+      // Public hosted sites: no authentication, available even when auth is enabled.
+      if ((method === 'GET' || method === 'HEAD') && (pathname === '/sites' || pathname === '/sites/')) {
+        return serveHostedSitesIndex(res, hosting, resolvePublicBase(config.env || process.env, requestOrigin(req)));
+      }
+      if (pathname.startsWith('/sites/')) {
+        if (method !== 'GET' && method !== 'HEAD') {
+          res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
+          return res.end('Method not allowed');
+        }
+        const rest = pathname.slice('/sites/'.length);
+        const slash = rest.indexOf('/');
+        const rawSlug = slash === -1 ? rest : rest.slice(0, slash);
+        const sitePath = slash === -1 ? '' : rest.slice(slash + 1);
+        if (!rawSlug) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          return res.end('Not found');
+        }
+        if (slash === -1) {
+          // Canonical trailing slash so relative asset URLs resolve inside the site.
+          res.writeHead(302, { Location: `/sites/${encodeURIComponent(rawSlug)}/` });
+          return res.end();
+        }
+        return serveHostedSite(req, res, hosting, rawSlug, sitePath);
+      }
       // Production without ACCESS_TOKEN: fail closed on every route.
       if (auth.failClosed) {
         const wantsJson =
@@ -528,6 +633,78 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
       // API routes.
       if (pathname.startsWith('/api/')) {
         const generatedDir = config.generatedDir || path.resolve(config.workspaceRoot, 'generated');
+        const siteBase = () => resolvePublicBase(config.env || process.env, requestOrigin(req));
+        const siteWithUrl = (site) => ({ ...site, url: `${siteBase()}/sites/${site.slug}/` });
+
+        // ---- Hosting API ----
+        if (method === 'GET' && pathname === '/api/sites') {
+          return sendJson(res, 200, { sites: hosting.listSites().map(siteWithUrl) });
+        }
+        if (method === 'POST' && pathname === '/api/sites') {
+          const body = await readJsonBody(req, MAX_SITE_BODY_BYTES);
+          const existed = body.slug ? hosting.sites.has(String(body.slug).trim()) : false;
+          const site = hosting.createSite({
+            slug: body.slug,
+            title: body.title,
+            files: body.files,
+            directory: body.directory,
+            entry: body.entry,
+          });
+          const withUrl = siteWithUrl(site);
+          return sendJson(res, existed ? 200 : 201, {
+            ok: true,
+            site: withUrl,
+            url: withUrl.url,
+            slug: withUrl.slug,
+            title: withUrl.title,
+            files: site.files,
+            fileCount: site.fileCount,
+            note: `Live at ${withUrl.url}`,
+          });
+        }
+        const siteZipMatch = pathname.match(/^\/api\/sites\/([^/]+)\/zip$/);
+        if ((method === 'GET' || method === 'HEAD') && siteZipMatch) {
+          const zip = hosting.createZip(siteZipMatch[1]);
+          res.writeHead(200, {
+            'Content-Type': 'application/zip',
+            'Content-Length': zip.buffer.length,
+            'Content-Disposition': `attachment; filename="${zip.filename}"`,
+            'Cache-Control': 'no-store',
+          });
+          if (method === 'HEAD') return res.end();
+          return res.end(zip.buffer);
+        }
+        const siteRedeployMatch = pathname.match(/^\/api\/sites\/([^/]+)\/redeploy$/);
+        if (method === 'POST' && siteRedeployMatch) {
+          const slug = siteRedeployMatch[1];
+          const body = await readJsonBody(req, MAX_SITE_BODY_BYTES);
+          let site;
+          if ((Array.isArray(body.files) && body.files.length) || body.directory) {
+            const existing = hosting.sites.get(slug);
+            site = hosting.createSite({
+              slug,
+              title: body.title || existing?.title || slug,
+              files: body.files,
+              directory: body.directory,
+              entry: body.entry,
+            });
+          } else {
+            site = hosting.touchSite(slug);
+          }
+          const withUrl = siteWithUrl(site);
+          return sendJson(res, 200, { ok: true, site: withUrl, url: withUrl.url, slug: withUrl.slug });
+        }
+        const siteOneMatch = pathname.match(/^\/api\/sites\/([^/]+)$/);
+        if (siteOneMatch) {
+          const slug = siteOneMatch[1];
+          if (method === 'GET') {
+            const site = siteWithUrl(hosting.getSite(slug));
+            return sendJson(res, 200, { ...site, site, files: hosting.listFiles(slug), url: site.url });
+          }
+          if (method === 'DELETE') {
+            return sendJson(res, 200, hosting.deleteSite(slug));
+          }
+        }
         const automationsFile = config.automationsFile || path.resolve(config.workspaceRoot, 'data', 'automations.json');
         const automationStore = new AutomationStore(automationsFile);
 

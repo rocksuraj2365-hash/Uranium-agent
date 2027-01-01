@@ -28,6 +28,7 @@
         <nav class="side-nav" aria-label="Sections">
           <button class="nav-item active" type="button" data-section="chat"><span class="nav-ico">💬</span><span>Chat</span></button>
           <button class="nav-item" type="button" data-section="files"><span class="nav-ico">📁</span><span>Files</span></button>
+          <button class="nav-item" type="button" data-section="sites"><span class="nav-ico">🚀</span><span>Sites</span></button>
           <button class="nav-item" type="button" data-section="web"><span class="nav-ico">🌐</span><span>Web</span></button>
           <button class="nav-item" type="button" data-section="automations"><span class="nav-ico">⏰</span><span>Automations</span></button>
           <button class="nav-item" type="button" data-section="memory"><span class="nav-ico">🧠</span><span>Memory</span></button>
@@ -117,6 +118,24 @@
               </div>
               <div id="filesGrid" class="files-grid">
                 <div class="empty-hint">No generated files yet.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Sites -->
+          <section id="view-sites" class="view" data-view="sites">
+            <div class="section-inner wide">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">🚀 Hosted sites</h2>
+                  <p class="section-sub">Live public preview URLs — ask Max AI "website banao" or host from chat, sab yahan dikhega.</p>
+                </div>
+                <div class="section-actions">
+                  <button id="sitesRefresh" class="btn btn-ghost btn-sm" type="button">↻ Refresh</button>
+                </div>
+              </div>
+              <div id="sitesGrid" class="sites-grid">
+                <div class="empty-hint">No hosted sites yet. Chat me bolo "ek portfolio website banao aur host karo".</div>
               </div>
             </div>
           </section>
@@ -310,6 +329,7 @@
         <nav class="bottom-nav" aria-label="Quick navigation">
           <button class="bottom-nav-item active" type="button" data-section="chat"><span>💬</span><small>Chat</small></button>
           <button class="bottom-nav-item" type="button" data-section="files"><span>📁</span><small>Files</small></button>
+          <button class="bottom-nav-item" type="button" data-section="sites"><span>🚀</span><small>Sites</small></button>
           <button class="bottom-nav-item" type="button" data-section="memory"><span>🧠</span><small>Memory</small></button>
           <button class="bottom-nav-item" type="button" data-section="skills"><span>🧩</span><small>Skills</small></button>
           <button class="bottom-nav-item" type="button" data-section="settings"><span>⚙️</span><small>Settings</small></button>

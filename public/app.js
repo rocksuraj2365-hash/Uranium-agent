@@ -28,6 +28,8 @@
     autoApproveChip: $('autoApproveChip'),
     filesGrid: $('filesGrid'),
     filesRefresh: $('filesRefresh'),
+    sitesGrid: $('sitesGrid'),
+    sitesRefresh: $('sitesRefresh'),
     fileSearch: $('fileSearch'),
     automationsList: $('automationsList'),
     automationForm: $('automationForm'),
@@ -84,6 +86,7 @@
     live: null,
     files: [],
     fileFilter: '',
+    sites: [],
     automations: [],
     memoryPages: [],
     memoryMode: 'idle', // idle | edit | new
@@ -97,6 +100,7 @@
   const SECTION_META = {
     chat: { title: 'Chat', sub: 'tools · memory · subagents · approval guard' },
     files: { title: 'Files', sub: 'previews for images, PDF, video, audio, HTML, docs & ZIP' },
+    sites: { title: 'Sites', sub: 'hosted static/SPA sites with live URLs' },
     web: { title: 'Web', sub: 'search · news · images · fetch' },
     automations: { title: 'Automations', sub: 'scheduled prompts' },
     memory: { title: 'Memory', sub: 'profile · preferences · topics' },
@@ -554,6 +558,7 @@
     closeSidebar();
     if (!silent) {
       if (section === 'files') loadFiles();
+      else if (section === 'sites') loadSites();
       else if (section === 'automations') loadAutomations();
       else if (section === 'memory') loadMemory();
       else if (section === 'skills') loadSkills();
@@ -662,6 +667,135 @@
       if (els.filesGrid) {
         els.filesGrid.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
       }
+    }
+  }
+
+  /* ---------------- hosted sites ---------------- */
+  function siteUrl(site) {
+    return site.url || `${window.location.origin}/sites/${encodeURIComponent(site.slug)}/`;
+  }
+
+  function openSitePreview(site) {
+    els.previewIcon.textContent = '🚀';
+    els.previewTitle.textContent = site.title || site.slug;
+    const bits = [`/${site.slug}/`];
+    if (site.fileCount !== undefined) bits.push(`${site.fileCount} files`);
+    if (site.size !== undefined) bits.push(formatBytes(site.size));
+    if (site.updatedAt) bits.push(`updated ${formatDate(site.updatedAt)}`);
+    els.previewMeta.textContent = bits.join(' · ');
+    els.previewDownload.href = `/api/sites/${encodeURIComponent(site.slug)}/zip`;
+    els.previewDownload.setAttribute('download', `${site.slug}.zip`);
+    els.previewDownload.classList.remove('hidden');
+    els.previewModal.classList.remove('hidden');
+    els.previewBody.innerHTML = '';
+    const frame = document.createElement('iframe');
+    frame.className = 'preview-frame preview-html';
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-same-origin');
+    frame.title = site.title || site.slug;
+    frame.src = siteUrl(site);
+    els.previewBody.appendChild(frame);
+  }
+
+  function makeSiteCard(site) {
+    const url = siteUrl(site);
+    const card = document.createElement('div');
+    card.className = 'site-card';
+    const head = document.createElement('div');
+    head.className = 'site-card-head';
+    const icon = document.createElement('span');
+    icon.className = 'site-icon';
+    icon.textContent = '🚀';
+    const info = document.createElement('div');
+    info.className = 'site-info';
+    const title = document.createElement('div');
+    title.className = 'site-title';
+    title.textContent = site.title || site.slug;
+    const meta = document.createElement('div');
+    meta.className = 'site-meta';
+    const bits = [`/${site.slug}/`];
+    if (site.fileCount !== undefined) bits.push(`${site.fileCount} files`);
+    if (site.size !== undefined) bits.push(formatBytes(site.size));
+    if (site.updatedAt) bits.push(formatDate(site.updatedAt));
+    meta.textContent = bits.join(' · ');
+    info.append(title, meta);
+    head.append(icon, info);
+
+    const link = document.createElement('a');
+    link.className = 'site-url';
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = url;
+
+    const actions = document.createElement('div');
+    actions.className = 'site-actions';
+    const open = document.createElement('a');
+    open.className = 'btn btn-primary btn-sm';
+    open.href = url;
+    open.target = '_blank';
+    open.rel = 'noopener noreferrer';
+    open.textContent = '↗ Open';
+    const preview = document.createElement('button');
+    preview.className = 'btn btn-ghost btn-sm';
+    preview.type = 'button';
+    preview.textContent = '👁 Preview';
+    preview.addEventListener('click', () => openSitePreview(site));
+    const copy = document.createElement('button');
+    copy.className = 'btn btn-ghost btn-sm';
+    copy.type = 'button';
+    copy.textContent = '📋 Copy URL';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        copy.textContent = '✓ Copied';
+      } catch {
+        const tmp = document.createElement('textarea');
+        tmp.value = url;
+        tmp.style.position = 'fixed';
+        tmp.style.opacity = '0';
+        document.body.appendChild(tmp);
+        tmp.select();
+        try { document.execCommand('copy'); copy.textContent = '✓ Copied'; } catch { copy.textContent = 'Copy failed'; }
+        tmp.remove();
+      }
+      setTimeout(() => (copy.textContent = '📋 Copy URL'), 1500);
+    });
+    const del = document.createElement('button');
+    del.className = 'btn btn-deny btn-sm';
+    del.type = 'button';
+    del.textContent = '🗑 Delete';
+    del.addEventListener('click', async () => {
+      if (!confirm(`Delete hosted site "${site.title || site.slug}"?`)) return;
+      try {
+        await api(`/api/sites/${encodeURIComponent(site.slug)}`, { method: 'DELETE' });
+        await loadSites();
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+    actions.append(open, preview, copy, del);
+    card.append(head, link, actions);
+    return card;
+  }
+
+  function renderSites() {
+    if (!els.sitesGrid) return;
+    els.sitesGrid.innerHTML = '';
+    if (!state.sites.length) {
+      els.sitesGrid.innerHTML = '<div class="empty-hint">No hosted sites yet. Chat me bolo "ek portfolio website banao aur host karo".</div>';
+      return;
+    }
+    for (const site of state.sites) els.sitesGrid.appendChild(makeSiteCard(site));
+  }
+
+  async function loadSites() {
+    if (!els.sitesGrid) return;
+    try {
+      const data = await api('/api/sites');
+      state.sites = data.sites || [];
+      renderSites();
+    } catch (err) {
+      els.sitesGrid.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
     }
   }
 
@@ -1769,6 +1903,7 @@
   });
 
   if (els.filesRefresh) els.filesRefresh.addEventListener('click', loadFiles);
+  if (els.sitesRefresh) els.sitesRefresh.addEventListener('click', loadSites);
   if (els.fileSearch) {
     els.fileSearch.addEventListener('input', () => {
       state.fileFilter = els.fileSearch.value;
@@ -1859,6 +1994,7 @@
   loadHealth();
   loadSessions();
   loadFiles();
+  loadSites();
   loadAutomations();
   loadSettings();
   refresh();

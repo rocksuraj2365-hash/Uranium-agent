@@ -12,8 +12,9 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 
 - **Do providers, ek interface** — Gemini (`generativelanguage.googleapis.com/v1beta/openai`) aur xAI Grok (`api.x.ai/v1`), dono OpenAI-compatible chat completions + tool calling use karte hain.
 - **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions) plus authorized security testing locked to `SECURITY_ALLOWED_TARGETS`.
-- **51 built-in tools** — bash, file tools, ZIP delivery, robust web search/news/images/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents + named profiles, automations/scheduling, and 8 scope-locked authorized security tools.
-- **Full dashboard UI** — sidebar/top nav sections: **Chat, Files, Web, Automations, Memory, Skills, Subagents, Settings** (mobile par collapsible drawer + bottom nav). Files section me grid cards, search, preview/download/delete aur rich preview modal: images (`<img>`), PDF (`<iframe>`), video/audio with Range, HTML/websites sandboxed iframe, markdown renderer, code/text, ZIP entry list (via `/api/files/<name>/meta`). Chat ke generated file cards bhi same preview modal kholte hain.
+- **54 built-in tools** — bash, file tools, ZIP delivery, robust web search/news/images/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents + named profiles, automations/scheduling, built-in static/SPA website hosting (`host_site`, `list_sites`, `delete_site`), and 8 scope-locked authorized security tools.
+- **Built-in hosting** — Max AI kisi bhi website/app ko bana kar turant publicly host kar sakta hai. Sites `sites/<slug>/` me store hote hain (metadata `data/sites.json`), public URL `https://<host>/sites/<slug>/`, SPA fallback, ZIP download, secret-file blocking, 25MB limit, optional GitHub sync. Dashboard me **Sites** section se Open/Preview/Copy/Delete.
+- **Full dashboard UI** — sidebar/top nav sections: **Chat, Files, Sites, Web, Automations, Memory, Skills, Subagents, Settings** (mobile par collapsible drawer + bottom nav). Files section me grid cards, search, preview/download/delete aur rich preview modal: images (`<img>`), PDF (`<iframe>`), video/audio with Range, HTML/websites sandboxed iframe, markdown renderer, code/text, ZIP entry list (via `/api/files/<name>/meta`). Chat ke generated file cards bhi same preview modal kholte hain.
 - **Runtime settings** — `GET/PATCH /api/settings` safe non-secret settings `data/settings.json` me persist karta hai (`autoApprove`, `securityAllowedTargets`, `webSearchProvider`, `modelOverride`, `agentName`). Secret API keys kabhi expose ya accept nahi hote; settings request time par config/tools/provider me apply hote hain (restart ki zaroorat nahi).
 - **Memory wiki UI + API** — `GET/POST /api/memory`, `GET/PUT/DELETE /api/memory/<name>` (safe `.md` names, path traversal blocked). Dashboard me pages list, markdown editor, live preview, create/delete.
 - **Skills browser** — `GET /api/skills` (frontmatter name/description), `GET /api/skills/<name>` — cards click karke `SKILL.md` markdown view karo.
@@ -252,6 +253,9 @@ Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short descript
 | `GITHUB_TOKEN` | Optional; GitHub tools enable karta hai |
 | `WORKSPACE_ROOT` | Sandbox root (default current dir) |
 | `GENERATED_DIR` / `MEMORY_DIR` / `SKILLS_DIR` | Optional folder overrides |
+| `SITES_DIR` / `SITES_FILE` | Optional hosted sites folder / metadata file (defaults `sites/` and `data/sites.json`) |
+| `PUBLIC_URL` | Public base URL for live site links (default request origin, fallback `https://max-ai-z6f6.onrender.com`) |
+| `HOSTING_REPO` | Optional GitHub repo (`owner/name`) to sync hosted sites into (needs `GITHUB_TOKEN`) |
 | `AUTOMATIONS_ENABLED` | `1` = server ke saath scheduler start (default `1`) |
 | `AUTOMATION_INTERVAL_MS` | Scheduler tick interval (default `30000`) |
 | `AUTOMATIONS_FILE` / `AGENTS_FILE` / `AUTOMATION_LOG_FILE` | Optional storage overrides |
@@ -281,6 +285,28 @@ Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short descript
 
 ---
 
+## 🚀 Built-in Website Hosting
+
+Ask Max AI in chat: **"ek portfolio website banao aur host karo"** — woh complete HTML/CSS/JS (ya React/Vite build output) files banata hai, `host_site` call karta hai, aur turant ek live public URL deta hai.
+
+- **Store:** `sites/<slug>/` (slug: 2–48 lowercase letters/numbers/hyphens), metadata `data/sites.json` (`slug`, `title`, `createdAt`, `updatedAt`, `entry`, `size`, `fileCount`). Startup par metadata load hota hai.
+- **Public serving (no auth):**
+  - `GET /sites/:slug/` — `index.html` default, correct content types, cache headers, `HEAD` supported.
+  - `GET /sites/:slug/some/route` — extensionless routes SPA fallback to `index.html`; missing files with extensions return 404.
+  - `GET /sites` — simple public index of hosted sites.
+  - Directory traversal (`..`, encoded `%2e%2e`, symlinks) blocked.
+- **API (dashboard auth applies when `ACCESS_TOKEN` is set):**
+  - `GET /api/sites` — list sites with live URLs.
+  - `POST /api/sites` — create/update with `{slug?, title, files:[{path, content}]}` (`content` text ya `{base64}` for binary) **or** `{slug?, title, directory}` (workspace folder).
+  - `GET /api/sites/:slug` — metadata + file list; `DELETE /api/sites/:slug` — remove site.
+  - `GET /api/sites/:slug/zip` — download site as ZIP; `POST /api/sites/:slug/redeploy` — update/redeploy.
+  - Validation: path safety, 25MB total limit, max 4000 files, secret files (`.env*`, `*.pem`, `*.key`, credentials, `.git`, `node_modules`) blocked.
+- **Agent tools:** `host_site` (files[] or workspace directory, auto-slug from title, returns `{url, slug, files, note}`), `list_sites`, `delete_site`. Hosting tools are safe and don't need approval. Live URL format: `<PUBLIC_URL or request origin>/sites/<slug>/`.
+- **Static/SPA only:** HTML/CSS/JS, React/Vite build output (`dist/`) and static assets work. No arbitrary server processes are spawned — dynamic Node/Python servers are intentionally not supported.
+- **Persistence note:** Render free tier ka filesystem ephemeral hai — redeploy/restart par local `sites/` aur `data/sites.json` mit sakte hain. Permanent rakhne ke liye `HOSTING_REPO` + `GITHUB_TOKEN` set karo; sites best-effort (non-blocking) GitHub repo me sync hote hain.
+
+---
+
 ## 🖥️ Deployment
 
 Render/Vercel par manual deploy ho sakta hai. Docker (`Dockerfile`) ya optional `render.yaml` blueprint use kar sakte ho; automatic deploy abhi configure nahi hai. Deploy karne se pehle `.env`/dashboard me keys aur `ACCESS_TOKEN` set karo. Production me auth ke bina app fail-closed rehta hai (jab tak `AUTH_DISABLED=1` explicitly set na ho).
@@ -295,7 +321,7 @@ npm test
 node --check server.js
 ```
 
-Tests mock provider use karte hain — koi API key nahi chahiye. 133 tests cover memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS fallback, web search provider fallback/news/images/web_fetch PDF+charset+redirects, prompt, branding, ZIP/file delivery + files API, settings GET/PATCH persistence + secret rejection, memory/skills/subagents APIs, preview content-type/Range/traversal blocking, automation cron/store/scheduler, subagent profiles, aur full SSE approve/deny approval cycles (single-flight, pending clear).
+Tests mock provider use karte hain — koi API key nahi chahiye. 139 tests cover memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS fallback, web search provider fallback/news/images/web_fetch PDF+charset+redirects, prompt, branding, ZIP/file delivery + files API, settings GET/PATCH persistence + secret rejection, memory/skills/subagents APIs, preview content-type/Range/traversal blocking, built-in hosting (create/list/serve/delete, SPA fallback, traversal blocking, slug validation, size limit, host_site tools), automation cron/store/scheduler, subagent profiles, aur full SSE approve/deny approval cycles (single-flight, pending clear).
 
 ---
 
@@ -311,9 +337,10 @@ src/prompt.js          # Max AI system prompt
 src/provider.js        # Gemini/Grok OpenAI-compatible client
 src/config.js          # env config
 src/settings.js        # runtime settings store + validation (data/settings.json)
+src/hosting.js         # built-in static/SPA hosting store, serving resolver, ZIP, optional GitHub sync
 src/wiki.js            # memory wiki + skills browser helpers
 src/sessions.js        # JSON session store
-src/tools/             # tool registry + implementations (files.js = ZIP delivery, automations.js, subagents.js, security.js)
+src/tools/             # tool registry + implementations (files.js = ZIP delivery, hosting.js = host_site/list_sites/delete_site, automations.js, subagents.js, security.js)
 Dockerfile             # Debian bookworm + Node 20 + pentest CLIs
 skills/                # example SKILL.md playbooks
 public/                # chat UI + login page

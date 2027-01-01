@@ -3,6 +3,7 @@ import { classifyBashCommand, checkBashTargetScope, runBash } from './bash.js';
 import { readFile, writeFile, editFile, deleteFile, listDir, grep, find } from './fs-tools.js';
 import { createZipTool, listGeneratedFilesTool } from './files.js';
 import { AUTOMATION_TOOL_DEFINITIONS, createAutomationHandlers } from './automations.js';
+import { HOSTING_TOOL_DEFINITIONS, createHostingHandlers } from './hosting.js';
 import { SUBAGENT_PROFILE_TOOL_DEFINITIONS, createSubagentProfileHandlers } from './subagents.js';
 import { webSearch, webFetch, webNewsSearch, webImageSearch } from './web.js';
 import { remember, recall } from './memory.js';
@@ -288,6 +289,7 @@ export const TOOL_DEFINITIONS = [
   ),
   ...AUTOMATION_TOOL_DEFINITIONS,
   ...SUBAGENT_PROFILE_TOOL_DEFINITIONS,
+  ...HOSTING_TOOL_DEFINITIONS,
   fn(
     'generate_image',
     'Generate an image from a text prompt using Gemini image models and save it under generated/. Returns the saved file path.',
@@ -480,6 +482,7 @@ export function createToolkit({ config, runSubagent, runAutomationNow, fetchImpl
   const fsOpts = { maxOutput: config.maxToolOutput };
   const automationHandlers = createAutomationHandlers({ config, runAutomationNowFn: runAutomationNow });
   const profileHandlers = createSubagentProfileHandlers({ config, runSubagent });
+  const hostingHandlers = createHostingHandlers({ config });
 
   const handlers = {
     async bash(args) {
@@ -575,6 +578,7 @@ export function createToolkit({ config, runSubagent, runAutomationNow, fetchImpl
     },
     ...automationHandlers,
     ...profileHandlers,
+    ...hostingHandlers,
     async generate_image(args) {
       return generateImage(args, { config, fetchImpl });
     },

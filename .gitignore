@@ -8,6 +8,7 @@ data/sessions/
 data/*.json
 data/security-audit.log
 generated/
+sites/
 memory/*.md
 !memory/README.md
 
