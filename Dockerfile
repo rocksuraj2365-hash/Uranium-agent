@@ -10,10 +10,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       nmap \
       sqlmap \
-      nikto \
-      whatweb \
-      gobuster \
-      ffuf \
       dnsutils \
       whois \
       openssl \
@@ -25,7 +21,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       iputils-ping \
       jq \
       git \
+      perl \
+      libjson-perl \
     && rm -rf /var/lib/apt/lists/*
+
+# ffuf (static release binary)
+RUN curl -fsSL https://github.com/ffuf/ffuf/releases/download/v2.1.0/ffuf_2.1.0_linux_amd64.tar.gz \
+      | tar -xz -C /usr/local/bin ffuf && chmod +x /usr/local/bin/ffuf
+
+# nikto (from upstream git)
+RUN git clone --depth 1 https://github.com/sullo/nikto.git /opt/nikto \
+    && chmod +x /opt/nikto/program/nikto.pl \
+    && ln -s /opt/nikto/program/nikto.pl /usr/local/bin/nikto
 
 WORKDIR /app
 
