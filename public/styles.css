@@ -547,6 +547,7 @@ textarea {
   margin: 0 auto;
   overflow: hidden;
   font-size: 13px;
+  animation: slideFadeIn 0.25s ease both;
 }
 
 .tool-head {
@@ -557,6 +558,48 @@ textarea {
   background: var(--panel-2);
   cursor: pointer;
   user-select: none;
+  list-style: none;
+}
+
+.tool-head::-webkit-details-marker {
+  display: none;
+}
+
+.tool-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tool-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tool-args-preview {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.tool-summary {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-summary:empty {
+  display: none;
 }
 
 .tool-icon {
@@ -581,6 +624,14 @@ textarea {
 
 .tool-status.ok {
   color: var(--accent);
+}
+
+.tool-status.running {
+  color: var(--accent-2);
+}
+
+.tool-status.error {
+  color: var(--danger);
 }
 
 .tool-body {
@@ -659,6 +710,150 @@ textarea {
 
 .approval-actions .btn {
   padding: 8px 16px;
+}
+
+/* Live activity + tool progress */
+.live-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 860px;
+  width: 100%;
+  margin: 0 auto;
+  animation: slideFadeIn 0.28s ease both;
+}
+
+.live-row {
+  margin: 0;
+  max-width: none;
+}
+
+.live-bubble {
+  display: flex;
+  align-items: center;
+}
+
+.live-status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+}
+
+.live-orb {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: livePulse 1.4s ease-out infinite;
+}
+
+.shimmer-text {
+  background: linear-gradient(90deg, #8b9bb0 0%, #e6edf5 45%, #7ee787 55%, #8b9bb0 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer 2.2s linear infinite;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.live-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.live-tool {
+  margin: 0;
+  max-width: none;
+  animation: slideFadeIn 0.25s ease both;
+}
+
+.live-tool .tool-head {
+  cursor: default;
+}
+
+.live-tool .tool-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  flex-shrink: 0;
+}
+
+.live-tool.done .tool-icon {
+  color: var(--accent);
+}
+
+.live-tool.error .tool-icon {
+  color: var(--danger);
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  display: inline-block;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes livePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(126, 231, 135, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 9px rgba(126, 231, 135, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(126, 231, 135, 0);
+  }
+}
+
+@keyframes slideFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* Typing */
@@ -819,6 +1014,54 @@ textarea {
 
   .chat-sub {
     display: none;
+  }
+
+  .live-status-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .live-status-row .typing {
+    order: 2;
+  }
+
+  .tool-head {
+    flex-wrap: wrap;
+  }
+
+  .tool-args-preview {
+    max-width: 58vw;
+  }
+
+  .tool-summary {
+    max-width: 70vw;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .shimmer-text {
+    background: none;
+    color: var(--text);
+    -webkit-text-fill-color: currentColor;
+  }
+
+  .spinner {
+    animation: none;
+    border-color: var(--border-strong);
+    border-top-color: var(--accent-2);
+  }
+
+  .typing span {
+    opacity: 0.7;
   }
 }
 

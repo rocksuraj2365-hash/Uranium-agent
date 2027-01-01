@@ -4,7 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeTempDir, makeTestConfig, makeMockProvider, toolCall, textMessage } from './helpers.js';
 import { SessionStore } from '../src/sessions.js';
-import { createAgent, PENDING, trimMessages, truncateToolResult } from '../src/agent.js';
+import {
+  createAgent,
+  PENDING,
+  trimMessages,
+  truncateToolResult,
+  previewToolArgs,
+  summarizeToolResult,
+} from '../src/agent.js';
 
 function setup({ script = [], env = {}, files = {} } = {}) {
   const root = makeTempDir();
@@ -323,4 +330,59 @@ test('truncateToolResult caps long output and notes how much was dropped', () =>
   assert.ok(out.startsWith('a'.repeat(40)));
   assert.match(out, /truncated 60 chars/);
   assert.equal(truncateToolResult('short', 40), 'short');
+});
+
+test('agent onEvent emits status, tool_start, tool_end and approval events without changing run() signature', async () => {
+  const { agent } = setup({
+    script: [toolCall('list_dir', {}), textMessage('Done.')],
+  });
+  const events = [];
+  const res = await agent.run(null, 'list files', { onEvent: (e) => events.push(e) });
+  assert.equal(res.status, 'done');
+  const types = events.map((e) => e.type);
+  assert.equal(types[0], 'status');
+  assert.ok(types.indexOf('tool_start') > 0);
+  assert.ok(types.indexOf('tool_end') > types.indexOf('tool_start'));
+  const start = events.find((e) => e.type === 'tool_start');
+  assert.equal(start.name, 'list_dir');
+  const end = events.find((e) => e.type === 'tool_end');
+  assert.equal(end.name, 'list_dir');
+  assert.equal(end.ok, true);
+  assert.equal(typeof end.summary, 'string');
+
+  const approvalSetup = setup({
+    script: [toolCall('bash', { command: 'rm -f x.txt' }), textMessage('ok')],
+  });
+  const approvalEvents = [];
+  const first = await approvalSetup.agent.run(null, 'delete x', {
+    onEvent: (e) => approvalEvents.push(e),
+  });
+  assert.equal(first.status, PENDING);
+  const required = approvalEvents.find((e) => e.type === 'approval_required');
+  assert.ok(required);
+  assert.equal(required.approval.id, first.approval.id);
+
+  const resumeEvents = [];
+  await approvalSetup.agent.resume(first.sessionId, {
+    approvalId: first.approval.id,
+    approved: false,
+    onEvent: (e) => resumeEvents.push(e),
+  });
+  assert.ok(resumeEvents.some((e) => e.type === 'tool_end' && e.name === 'bash' && e.ok === false));
+});
+
+test('tool argument previews truncate long strings and never leak secrets', () => {
+  const long = 'x'.repeat(500);
+  const preview = previewToolArgs({
+    path: long,
+    apiKey: 'super-secret-api-key',
+    nested: { token: 'abc', note: `use ${process.env.GEMINI_API_KEY || 'sk-abcdefghijklmnopqrstuvwxyz'}` },
+  });
+  assert.ok(preview.path.length <= 201);
+  assert.ok(preview.path.endsWith('…'));
+  assert.equal(preview.apiKey, '[redacted]');
+  assert.equal(preview.nested.token, '[redacted]');
+  assert.ok(!preview.nested.note.includes('sk-abcdefghijklmnopqrstuvwxyz'));
+  const summary = summarizeToolResult(`Error: ${long}`);
+  assert.ok(summary.length <= 201);
 });

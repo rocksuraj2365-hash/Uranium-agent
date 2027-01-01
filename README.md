@@ -18,9 +18,9 @@ Chat UI + CLI, tool-calling loop, bash, file tools, web search/fetch, memory fil
 - **Memory files** — `./memory/*.md` me facts save/recall hote hain (plain markdown, khud bhi edit kar sakte ho).
 - **Subagents** — `spawn_subagent` ek child agent chalata hai apne prompt ke saath; child ke paas file/web/memory tools hote hain lekin risky bash aur nested subagents nahi.
 - **Sessions** — `./data/sessions/<id>.json` me persist hote hain, pending approval bhi — server restart ke baad bhi resume hota hai.
-- **Web UI** — dark, responsive, mobile-friendly chat page: session list, tool-call cards, approval buttons, streaming-style typing indicator.
+- **Web UI** — dark, responsive, mobile-friendly chat page: session list, tool-call cards, approval buttons, aur **live animated progress** (thinking status, running tool cards with spinner → check/error, collapsible result summary) SSE ke through real time update hota hai.
 - **CLI** — one-shot `node cli.js "prompt"` ya interactive mode.
-- **Tests** — `npm test` (72 tests, mock provider, koi API key nahi chahiye).
+- **Tests** — `npm test` (78 tests, mock provider, koi API key nahi chahiye).
 
 ---
 
@@ -143,8 +143,8 @@ Production me (`NODE_ENV=production` ya Render) `ACCESS_TOKEN` **ya** `GOOGLE_CL
 | `POST` | `/api/sessions` | Nayi empty session banao |
 | `GET` | `/api/sessions/:id` | Full session with messages + pending approval |
 | `DELETE` | `/api/sessions/:id` | Session delete karo |
-| `POST` | `/api/chat` | `{ sessionId?, message }` → `{ sessionId, status, reply, approval, messages, title }` |
-| `POST` | `/api/approve` | `{ sessionId, approvalId, approved }` → chat jaisa response |
+| `POST` | `/api/chat` | `{ sessionId?, message }` → `{ sessionId, status, reply, approval, messages, title }`; `Accept: text/event-stream` ya `stream: true` se SSE events |
+| `POST` | `/api/approve` | `{ sessionId, approvalId, approved }` → chat jaisa response; SSE bhi supported |
 | `GET` | `/login` | Login page (public) |
 | `POST` | `/api/login` | `{ token }` → sets 30-day HttpOnly signed cookie (rate-limited: 10 attempts / IP / 10 min) |
 | `POST` | `/api/logout` | Clears auth cookie |
@@ -152,6 +152,8 @@ Production me (`NODE_ENV=production` ya Render) `ACCESS_TOKEN` **ya** `GOOGLE_CL
 | `GET` | `/auth/google/callback` | Validates state + code, checks allowlist, sets session cookie |
 
 `status` values: `done`, `pending_approval`, `max_iterations`.
+
+**Live SSE streaming:** `POST /api/chat` (aur `/api/approve`) par header `Accept: text/event-stream` bhejo (ya body me `stream: true`). Server `data: {...}\n\n` JSON events bhejta hai: `status`, `tool_start` (`{ name, args }` — args truncated/redacted), `tool_end` (`{ name, ok, summary }`), `approval_required`, `done` (full JSON response payload) aur `error`. Bina SSE header ke purana JSON response waisa hi milta hai. UI in events ko live activity bubble aur animated tool cards me dikhata hai.
 
 Example:
 
@@ -197,7 +199,7 @@ curl -s http://localhost:3000/api/chat \
 ## 🧪 Tests
 
 ```bash
-npm test          # 72 tests, mock provider — koi API key nahi chahiye
+npm test          # 78 tests, mock provider — koi API key nahi chahiye
 npm run check     # node --check on cli.js + server.js
 ```
 
@@ -205,9 +207,9 @@ Kya cover hota hai:
 
 - **Provider** — auto-select, payload building, headers, SSE stream assembly, retry on 429, no retry on 401, friendly errors, `.env` parsing.
 - **Tools** — schema validation, sandbox path checks (including symlink escape), file tools, bash risk classification, timeout/output cap, env secret stripping, memory, HTML→text, DuckDuckGo parsing, web fetch/search.
-- **Agent** — text reply, tool loop, approval pause/deny/approve, multiple tool calls + multiple approvals, `AUTO_APPROVE`, subagent (including blocked risky bash), max iterations, malformed args, provider errors, context trimming.
+- **Agent** — text reply, tool loop, approval pause/deny/approve, multiple tool calls + multiple approvals, `AUTO_APPROVE`, subagent (including blocked risky bash), max iterations, malformed args, provider errors, context trimming, `onEvent` progress events + secret-safe tool previews.
 - **Sessions** — CRUD, persistence, invalid ids.
-- **Server** — `/health`, static UI, chat/sessions/approve endpoints, missing-provider 503.
+- **Server** — `/health`, static UI, chat/sessions/approve endpoints, SSE event sequence (status/tool_start/tool_end/done + approval resume) with auth, non-stream JSON, missing-provider 503.
 - **Auth** — no token → 401/redirect, login wrong/right, signed cookie auth, bearer auth, `/health` public, logout, login rate limit (429), production fail-closed 503.
 - **Google OAuth** — consent redirect + state cookie, callback CSRF state rejection, code exchange + tokeninfo verification, allowlist accept/reject, email_verified/aud checks, Google-only production mode.
 

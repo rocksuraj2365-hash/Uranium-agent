@@ -156,6 +156,43 @@ function serveStatic(req, res, pathname) {
   return true;
 }
 
+function wantsEventStream(req, body) {
+  if (body && body.stream === true) return true;
+  return String(req.headers.accept || '').toLowerCase().includes('text/event-stream');
+}
+
+function startEventStream(res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  let closed = false;
+  res.on('close', () => {
+    closed = true;
+  });
+  return {
+    send(event) {
+      if (closed || res.writableEnded) return;
+      try {
+        res.write(`data: ${JSON.stringify(event)}\n\n`);
+      } catch {
+        closed = true;
+      }
+    },
+    end() {
+      if (closed || res.writableEnded) return;
+      try {
+        res.end();
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+}
+
 function resultPayload(result) {
   const session = result.session;
   return {
@@ -408,6 +445,22 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
             return sendJson(res, 409, { error: 'This session has a pending approval. Approve or deny it first.' });
           }
           if (!sessionId) sessionId = null;
+          if (wantsEventStream(req, body)) {
+            const sse = startEventStream(res);
+            try {
+              const result = await agent.run(sessionId, message, {
+                onEvent: (event) => sse.send(event),
+              });
+              sse.send({ type: 'done', ...resultPayload(result) });
+            } catch (err) {
+              const status = err?.statusCode || (err instanceof ProviderError ? 502 : 500);
+              console.error(`[sse] POST /api/chat: ${err?.message || 'Internal server error'}`);
+              sse.send({ type: 'error', error: err?.message || 'Internal server error', status });
+            } finally {
+              sse.end();
+            }
+            return;
+          }
           const result = await agent.run(sessionId, message);
           return sendJson(res, 200, resultPayload(result));
         }
@@ -421,6 +474,24 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
           if (!session.pending) return sendJson(res, 409, { error: 'No pending approval for this session.' });
           if (approvalId && approvalId !== session.pending.id) {
             return sendJson(res, 409, { error: 'Approval id does not match — it may already be handled.' });
+          }
+          if (wantsEventStream(req, body)) {
+            const sse = startEventStream(res);
+            try {
+              const result = await agent.resume(sessionId, {
+                approvalId: session.pending.id,
+                approved: Boolean(body.approved),
+                onEvent: (event) => sse.send(event),
+              });
+              sse.send({ type: 'done', ...resultPayload(result) });
+            } catch (err) {
+              const status = err?.statusCode || (err instanceof ProviderError ? 502 : 500);
+              console.error(`[sse] POST /api/approve: ${err?.message || 'Internal server error'}`);
+              sse.send({ type: 'error', error: err?.message || 'Internal server error', status });
+            } finally {
+              sse.end();
+            }
+            return;
           }
           const result = await agent.resume(sessionId, {
             approvalId: session.pending.id,

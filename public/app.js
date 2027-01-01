@@ -22,6 +22,7 @@
     composer: $('composer'),
     input: $('input'),
     sendBtn: $('sendBtn'),
+    srStatus: $('srStatus'),
   };
 
   const welcomeNode = $('welcome').cloneNode(true);
@@ -34,6 +35,7 @@
     busy: false,
     token: localStorage.getItem('uranium_token') || '',
     error: null,
+    live: null,
   };
 
   /* ---------------- helpers ---------------- */
@@ -144,6 +146,89 @@
     return data;
   }
 
+  async function streamChat(path, payload, onEvent) {
+    const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream' };
+    if (state.token) headers['x-agent-token'] = state.token;
+    let res;
+    try {
+      res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(payload) });
+    } catch {
+      throw new Error('Server se connect nahi ho paya. Is `node server.js` chal raha hai?');
+    }
+    if (!res.ok) {
+      let data = {};
+      try {
+        data = await res.json();
+      } catch {
+        /* ignore */
+      }
+      if (res.status === 401) {
+        window.location.href = '/login';
+        throw new Error('Unauthorized — login required.');
+      }
+      throw new Error(data.error || `Request failed (HTTP ${res.status})`);
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      return res.json();
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let donePayload = null;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buffer.indexOf('\n\n')) >= 0) {
+          const chunk = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          const dataLines = chunk
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trimStart());
+          if (!dataLines.length) continue;
+          let ev;
+          try {
+            ev = JSON.parse(dataLines.join('\n'));
+          } catch {
+            continue;
+          }
+          if (ev.type === 'done') {
+            const { type, ...rest } = ev;
+            donePayload = rest;
+            continue;
+          }
+          if (ev.type === 'error') {
+            throw new Error(ev.error || 'Stream error');
+          }
+          if (onEvent) onEvent(ev);
+        }
+      }
+    } catch (err) {
+      try {
+        await reader.cancel();
+      } catch {
+        /* ignore */
+      }
+      throw err;
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!donePayload) throw new Error('Stream adhoori reh gayi — connection band ho gaya.');
+    return donePayload;
+  }
+
+  function setSrStatus(text) {
+    if (els.srStatus) els.srStatus.textContent = text;
+  }
+
   function formatDate(iso) {
     if (!iso) return '';
     const d = new Date(iso);
@@ -230,11 +315,6 @@
 
   /* ---------------- messages ---------------- */
   function toolCard(tc, resultMsg) {
-    const card = document.createElement('div');
-    card.className = 'tool-card';
-    const head = document.createElement('div');
-    head.className = 'tool-head';
-
     let args = {};
     try {
       args = JSON.parse(tc.function?.arguments || '{}');
@@ -243,13 +323,26 @@
     }
     const resultText = resultMsg ? String(resultMsg.content ?? '') : '';
     const denied = /^(User denied|Denied:|Error:)/.test(resultText);
+    const argsPreview = truncate(JSON.stringify(args), 140);
+    const summaryText = resultText ? truncate(resultText.replace(/\s+/g, ' ').trim(), 180) : '';
 
-    head.innerHTML = `<span class="tool-icon">${denied ? '🚫' : '🛠️'}</span><span class="tool-name">${escapeHtml(
-      tc.function?.name || 'tool'
-    )}</span><span class="tool-status ${denied ? 'denied' : 'ok'}">${resultMsg ? (denied ? 'blocked / error' : 'done') : 'running…'}</span>`;
+    const details = document.createElement('details');
+    details.className = 'tool-card';
+
+    const summary = document.createElement('summary');
+    summary.className = 'tool-head';
+    summary.innerHTML = `<span class="tool-icon">${resultMsg ? (denied ? '✕' : '✓') : '🛠️'}</span>
+      <span class="tool-main">
+        <span class="tool-title">
+          <span class="tool-name">${escapeHtml(tc.function?.name || 'tool')}</span>
+          <span class="tool-args-preview">${escapeHtml(argsPreview)}</span>
+        </span>
+        <span class="tool-summary">${escapeHtml(summaryText || (resultMsg ? '' : 'running…'))}</span>
+      </span>
+      <span class="tool-status ${denied ? 'denied' : 'ok'}">${resultMsg ? (denied ? 'blocked / error' : 'done') : 'running…'}</span>`;
 
     const body = document.createElement('div');
-    body.className = 'tool-body hidden';
+    body.className = 'tool-body';
 
     const label1 = document.createElement('div');
     label1.className = 'tool-label';
@@ -269,9 +362,133 @@
       body.append(label2, pre2);
     }
 
-    head.addEventListener('click', () => body.classList.toggle('hidden'));
-    card.append(head, body);
+    details.append(summary, body);
+    return details;
+  }
+
+  function liveToolCard(tool) {
+    const card = document.createElement('div');
+    card.className = `tool-card live-tool ${tool.status}`;
+    const argsStr = typeof tool.args === 'string' ? tool.args : JSON.stringify(tool.args ?? {});
+    const argsPreview = truncate(argsStr, 140);
+    const summaryText = tool.summary ? truncate(tool.summary, 180) : tool.status === 'running' ? 'chal raha hai…' : '';
+    const icon =
+      tool.status === 'running'
+        ? '<span class="spinner" aria-hidden="true"></span>'
+        : tool.status === 'done'
+          ? '✓'
+          : '✕';
+    const statusLabel = tool.status === 'running' ? 'running…' : tool.status === 'done' ? 'done' : 'error';
+
+    const head = document.createElement('div');
+    head.className = 'tool-head';
+    head.innerHTML = `<span class="tool-icon">${icon}</span>
+      <span class="tool-main">
+        <span class="tool-title">
+          <span class="tool-name">${escapeHtml(tool.name || 'tool')}</span>
+          <span class="tool-args-preview">${escapeHtml(argsPreview)}</span>
+        </span>
+        <span class="tool-summary">${escapeHtml(summaryText)}</span>
+      </span>
+      <span class="tool-status ${tool.status}">${statusLabel}</span>`;
+    card.appendChild(head);
     return card;
+  }
+
+  function syncLive() {
+    const existing = $('liveActivity');
+    if (!state.busy || !state.live) {
+      if (existing) existing.remove();
+      return;
+    }
+    let root = existing;
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'liveActivity';
+      root.className = 'live-activity';
+      root.innerHTML = `<div class="row assistant live-row">
+          <div class="avatar">⚡</div>
+          <div class="bubble live-bubble">
+            <div class="live-status-row">
+              <span class="live-orb" aria-hidden="true"></span>
+              <span class="live-status shimmer-text"></span>
+              <span class="typing" aria-hidden="true"><span></span><span></span><span></span></span>
+            </div>
+          </div>
+        </div>
+        <div class="live-tools"></div>`;
+      els.messages.appendChild(root);
+    }
+    const statusEl = root.querySelector('.live-status');
+    const statusText = state.live.status || 'Soch raha hoon...';
+    if (statusEl.textContent !== statusText) statusEl.textContent = statusText;
+
+    const toolsEl = root.querySelector('.live-tools');
+    const sig = JSON.stringify(state.live.tools.map((t) => [t.id, t.status, t.summary]));
+    if (toolsEl.dataset.sig !== sig) {
+      toolsEl.dataset.sig = sig;
+      toolsEl.innerHTML = '';
+      for (const tool of state.live.tools) toolsEl.appendChild(liveToolCard(tool));
+    }
+    scrollToBottom();
+  }
+
+  function handleStreamEvent(ev) {
+    if (!state.live) state.live = { status: 'Soch raha hoon...', tools: [] };
+    if (ev.type === 'status') {
+      const msg = String(ev.message || '');
+      if (/^Thinking/i.test(msg)) state.live.status = 'Soch raha hoon...';
+      else if (/^Calling tool/i.test(msg)) state.live.status = 'Tool chala raha hoon...';
+      else if (/^Calling \d+ tools/i.test(msg)) state.live.status = 'Tools chala raha hoon...';
+      else if (/^Writing reply/i.test(msg)) state.live.status = 'Jawab likh raha hoon...';
+      else state.live.status = msg || state.live.status;
+      setSrStatus(state.live.status);
+      syncLive();
+    } else if (ev.type === 'tool_start') {
+      state.live.status = `Tool chala raha hoon: ${ev.name || 'tool'}`;
+      state.live.tools.push({
+        id: `${Date.now()}-${state.live.tools.length}`,
+        name: ev.name || 'tool',
+        args: ev.args,
+        status: 'running',
+        summary: '',
+      });
+      setSrStatus(state.live.status);
+      syncLive();
+    } else if (ev.type === 'tool_end') {
+      const list = state.live.tools;
+      let tool = null;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].status === 'running' && (!ev.name || list[i].name === ev.name)) {
+          tool = list[i];
+          break;
+        }
+      }
+      if (!tool) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].status === 'running') {
+            tool = list[i];
+            break;
+          }
+        }
+      }
+      if (tool) {
+        tool.status = ev.ok ? 'done' : 'error';
+        tool.summary = ev.summary || '';
+      }
+      state.live.status = ev.ok
+        ? 'Result mil gaya — aage soch raha hoon...'
+        : 'Tool me error aaya — sambhal raha hoon...';
+      setSrStatus(state.live.status);
+      syncLive();
+    } else if (ev.type === 'approval_required') {
+      state.live.status = 'Aapke approval ka intezaar hai...';
+      if (ev.approval) state.pendingApproval = ev.approval;
+      setSrStatus(state.live.status);
+      syncLive();
+      renderApproval();
+      updateComposerState();
+    }
   }
 
   function renderMessages() {
@@ -318,13 +535,6 @@
       }
     }
 
-    if (state.busy) {
-      const row = document.createElement('div');
-      row.className = 'row assistant';
-      row.innerHTML = '<div class="avatar">⚡</div><div class="bubble"><div class="typing"><span></span><span></span><span></span></div></div>';
-      els.messages.appendChild(row);
-    }
-
     if (state.error) {
       const err = document.createElement('div');
       err.className = 'error-bubble';
@@ -332,6 +542,7 @@
       els.messages.appendChild(err);
     }
 
+    syncLive();
     scrollToBottom();
   }
 
@@ -433,6 +644,7 @@
     state.pendingApproval = null;
     state.error = null;
     state.busy = false;
+    state.live = null;
     refresh();
     renderSessions();
     els.input.focus();
@@ -455,6 +667,7 @@
         : null;
       state.error = null;
       state.busy = false;
+      state.live = null;
       renderSessions();
       refresh();
       els.statusDot.className = 'status-dot ok';
@@ -480,16 +693,20 @@
     if (!message || state.busy || state.pendingApproval) return;
     state.error = null;
     state.busy = true;
+    state.live = { status: 'Soch raha hoon...', tools: [] };
     state.messages.push({ role: 'user', content: message });
     els.input.value = '';
     autoGrow();
     refresh();
+    setSrStatus('Soch raha hoon...');
     els.statusDot.className = 'status-dot busy';
     try {
-      const data = await api('/api/chat', {
-        method: 'POST',
-        body: JSON.stringify({ sessionId: state.sessionId, message }),
-      });
+      const data = await streamChat(
+        '/api/chat',
+        { sessionId: state.sessionId, message },
+        handleStreamEvent
+      );
+      state.live = null;
       applyResult(data);
       els.statusDot.className = 'status-dot ok';
       await loadSessions();
@@ -497,6 +714,7 @@
       els.input.focus();
     } catch (err) {
       state.busy = false;
+      state.live = null;
       state.error = err.message;
       els.statusDot.className = 'status-dot err';
       refresh();
@@ -508,15 +726,22 @@
     if (!a || state.busy) return;
     state.busy = true;
     state.error = null;
+    state.live = {
+      status: approved ? 'Approval de diya — tool chala raha hoon...' : 'Action deny kar diya...',
+      tools: [],
+    };
     renderApproval();
     updateComposerState();
     renderMessages();
+    setSrStatus(state.live.status);
     els.statusDot.className = 'status-dot busy';
     try {
-      const data = await api('/api/approve', {
-        method: 'POST',
-        body: JSON.stringify({ sessionId: state.sessionId, approvalId: a.id, approved }),
-      });
+      const data = await streamChat(
+        '/api/approve',
+        { sessionId: state.sessionId, approvalId: a.id, approved },
+        handleStreamEvent
+      );
+      state.live = null;
       applyResult(data);
       els.statusDot.className = 'status-dot ok';
       await loadSessions();
@@ -524,6 +749,7 @@
       els.input.focus();
     } catch (err) {
       state.busy = false;
+      state.live = null;
       state.error = err.message;
       els.statusDot.className = 'status-dot err';
       refresh();

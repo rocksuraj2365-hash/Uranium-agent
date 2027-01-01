@@ -182,3 +182,148 @@ test('server: missing provider returns 503 with a helpful message', async () => 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+async function readSseEvents(res) {
+  const text = await res.text();
+  return text
+    .split('\n\n')
+    .filter((block) => block.trim())
+    .map((block) => {
+      const line = block
+        .split('\n')
+        .find((l) => l.startsWith('data:'));
+      return JSON.parse(line.slice(5).trim());
+    });
+}
+
+test('server: SSE chat streams status, tool_start, tool_end and done events', async () => {
+  const { base, close, root } = await startServer({
+    script: [toolCall('list_dir', {}), textMessage('Listing done.')],
+    files: { 'alpha.txt': 'hello' },
+  });
+  try {
+    const res = await post(
+      base,
+      '/api/chat',
+      { message: 'list files' },
+      { Accept: 'text/event-stream' }
+    );
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /text\/event-stream/);
+    const events = await readSseEvents(res);
+    const types = events.map((e) => e.type);
+    assert.ok(types.includes('status'), 'status event expected');
+    assert.ok(types.includes('tool_start'), 'tool_start event expected');
+    assert.ok(types.includes('tool_end'), 'tool_end event expected');
+    assert.equal(types[types.length - 1], 'done');
+
+    const start = events.find((e) => e.type === 'tool_start');
+    assert.equal(start.name, 'list_dir');
+    assert.equal(typeof start.args, 'object');
+    assert.ok(!JSON.stringify(start.args).includes(root), 'workspace path must not be pre-filled');
+
+    const end = events.find((e) => e.type === 'tool_end');
+    assert.equal(end.name, 'list_dir');
+    assert.equal(end.ok, true);
+    assert.match(end.summary, /alpha\.txt/);
+
+    const done = events.find((e) => e.type === 'done');
+    assert.equal(done.status, 'done');
+    assert.equal(done.reply, 'Listing done.');
+    assert.ok(done.sessionId);
+    assert.equal(done.messages.length, 4);
+    assert.equal(done.approval, null);
+  } finally {
+    await close();
+  }
+});
+
+test('server: body.stream=true also enables SSE and non-stream JSON still works', async () => {
+  const { base, close } = await startServer({
+    script: [textMessage('streamed'), textMessage('plain')],
+  });
+  try {
+    const streamed = await post(base, '/api/chat', { message: 'hi', stream: true });
+    assert.equal(streamed.status, 200);
+    assert.match(streamed.headers.get('content-type'), /text\/event-stream/);
+    const events = await readSseEvents(streamed);
+    assert.ok(events.some((e) => e.type === 'status'));
+    const done = events.find((e) => e.type === 'done');
+    assert.equal(done.reply, 'streamed');
+
+    const plain = await post(base, '/api/chat', { message: 'hi again' });
+    assert.equal(plain.status, 200);
+    assert.match(plain.headers.get('content-type'), /application\/json/);
+    const data = await plain.json();
+    assert.equal(data.status, 'done');
+    assert.equal(data.reply, 'plain');
+  } finally {
+    await close();
+  }
+});
+
+test('server: SSE approval flow emits approval_required then tool events on resume', async () => {
+  const { base, close, root } = await startServer({
+    script: [toolCall('bash', { command: 'rm -f a.txt' }), textMessage('Removed.')],
+    files: { 'a.txt': 'data' },
+  });
+  try {
+    const res = await post(
+      base,
+      '/api/chat',
+      { message: 'delete a.txt' },
+      { Accept: 'text/event-stream' }
+    );
+    const events = await readSseEvents(res);
+    assert.ok(events.some((e) => e.type === 'approval_required'));
+    const done = events.find((e) => e.type === 'done');
+    assert.equal(done.status, 'pending_approval');
+    assert.equal(done.approval.name, 'bash');
+    assert.ok(fs.existsSync(path.join(root, 'a.txt')));
+
+    const resumed = await post(
+      base,
+      '/api/approve',
+      { sessionId: done.sessionId, approvalId: done.approval.id, approved: true },
+      { Accept: 'text/event-stream' }
+    );
+    assert.equal(resumed.status, 200);
+    assert.match(resumed.headers.get('content-type'), /text\/event-stream/);
+    const resumeEvents = await readSseEvents(resumed);
+    assert.ok(resumeEvents.some((e) => e.type === 'tool_start' && e.name === 'bash'));
+    assert.ok(resumeEvents.some((e) => e.type === 'tool_end' && e.name === 'bash' && e.ok === true));
+    const finalDone = resumeEvents.find((e) => e.type === 'done');
+    assert.equal(finalDone.status, 'done');
+    assert.equal(finalDone.reply, 'Removed.');
+    assert.equal(fs.existsSync(path.join(root, 'a.txt')), false);
+  } finally {
+    await close();
+  }
+});
+
+test('server: SSE requires auth like JSON chat when AGENT_TOKEN is set', async () => {
+  const { base, close } = await startServer({
+    script: [textMessage('secret ok')],
+    env: { AGENT_TOKEN: 'tok-123' },
+  });
+  try {
+    const denied = await post(
+      base,
+      '/api/chat',
+      { message: 'hi' },
+      { Accept: 'text/event-stream' }
+    );
+    assert.equal(denied.status, 401);
+    const allowed = await post(
+      base,
+      '/api/chat',
+      { message: 'hi' },
+      { Accept: 'text/event-stream', 'x-agent-token': 'tok-123' }
+    );
+    assert.equal(allowed.status, 200);
+    const events = await readSseEvents(allowed);
+    assert.equal(events.find((e) => e.type === 'done').reply, 'secret ok');
+  } finally {
+    await close();
+  }
+});

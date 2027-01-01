@@ -46,6 +46,59 @@ export function truncateToolResult(text, max) {
   return `${s.slice(0, max)}\n... [truncated ${s.length - max} chars]`;
 }
 
+const PREVIEW_MAX = 200;
+const SECRET_KEY_RE = /(api[_-]?key|token|secret|password|passwd|credential|authorization|cookie)/i;
+const SECRET_VALUE_RE = /(?:AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{16,}|xai-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g;
+
+function redactSecrets(text) {
+  let out = String(text).replace(SECRET_VALUE_RE, '[redacted]');
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!value || value.length < 6) continue;
+    if (!/(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i.test(key)) continue;
+    if (out.includes(value)) out = out.split(value).join('[redacted]');
+  }
+  return out;
+}
+
+/** Short, secret-safe preview of tool arguments for live progress events. */
+export function previewToolArgs(args, depth = 0) {
+  if (depth > 3) return '[…]';
+  if (typeof args === 'string') {
+    const cleaned = redactSecrets(args);
+    return cleaned.length > PREVIEW_MAX ? `${cleaned.slice(0, PREVIEW_MAX)}…` : cleaned;
+  }
+  if (typeof args === 'number' || typeof args === 'boolean' || args === null) return args;
+  if (Array.isArray(args)) return args.slice(0, 10).map((item) => previewToolArgs(item, depth + 1));
+  if (args && typeof args === 'object') {
+    const out = {};
+    for (const [key, value] of Object.entries(args).slice(0, 20)) {
+      out[key] = SECRET_KEY_RE.test(key) ? '[redacted]' : previewToolArgs(value, depth + 1);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+/** Short summary of a tool result for live progress events. */
+export function summarizeToolResult(result, max = PREVIEW_MAX) {
+  const text = typeof result === 'string' ? result : JSON.stringify(result ?? '');
+  const cleaned = redactSecrets(String(text).replace(/\s+/g, ' ').trim());
+  return cleaned.length > max ? `${cleaned.slice(0, max)}…` : cleaned;
+}
+
+function isErrorResult(result) {
+  return /^(Error:|Denied:|User denied)/.test(String(result ?? ''));
+}
+
+async function emitEvent(onEvent, event) {
+  if (typeof onEvent !== 'function') return;
+  try {
+    await onEvent(event);
+  } catch {
+    /* progress listeners must never break the agent loop */
+  }
+}
+
 /**
  * Trim old conversation turns so the prompt stays within maxChars.
  * Keeps the system message (added separately) and always keeps the current turn
@@ -140,19 +193,34 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
   }
 
   /** Run unanswered tool calls in order. Returns a PENDING result when approval is needed. */
-  async function handleToolCalls(session, calls, { isSubagent }) {
+  async function handleToolCalls(session, calls, { isSubagent, onEvent = null }) {
     for (const tc of calls) {
       const name = tc.function.name;
       const parsed = safeParseArgs(tc.function.arguments);
       let result;
 
       if (!parsed.ok) {
+        const preview = previewToolArgs(String(tc.function.arguments ?? ''));
+        await emitEvent(onEvent, { type: 'tool_start', name, args: preview });
         result = `Error: ${parsed.error}`;
+        await emitEvent(onEvent, {
+          type: 'tool_end',
+          name,
+          ok: false,
+          summary: summarizeToolResult(result),
+        });
       } else {
         const approval = toolkit.approvalFor(name, parsed.value);
         if (approval && !config.autoApprove) {
           if (isSubagent) {
+            await emitEvent(onEvent, { type: 'tool_start', name, args: previewToolArgs(parsed.value) });
             result = `Denied: risky bash command blocked inside a subagent (${approval.reasons.join(', ')}). Use file tools instead.`;
+            await emitEvent(onEvent, {
+              type: 'tool_end',
+              name,
+              ok: false,
+              summary: summarizeToolResult(result),
+            });
           } else {
             session.pending = {
               id: `apr-${crypto.randomBytes(4).toString('hex')}`,
@@ -164,10 +232,19 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
               createdAt: new Date().toISOString(),
             };
             save(session);
-            return { status: PENDING, approval: publicApproval(session.pending), session };
+            const pub = publicApproval(session.pending);
+            await emitEvent(onEvent, { type: 'approval_required', approval: pub });
+            return { status: PENDING, approval: pub, session };
           }
         } else {
+          await emitEvent(onEvent, { type: 'tool_start', name, args: previewToolArgs(parsed.value) });
           result = await toolkit.execute(name, parsed.value, { isSubagent });
+          await emitEvent(onEvent, {
+            type: 'tool_end',
+            name,
+            ok: !isErrorResult(result),
+            summary: summarizeToolResult(result),
+          });
         }
       }
 
@@ -181,16 +258,20 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
     return null;
   }
 
-  async function loop(session, { isSubagent = false, onDelta = null, signal = null, maxIterations } = {}) {
+  async function loop(
+    session,
+    { isSubagent = false, onDelta = null, signal = null, maxIterations, onEvent = null } = {}
+  ) {
     const limit = maxIterations || config.maxIterations;
     let lastReply = '';
+    const emit = (event) => emitEvent(isSubagent ? null : onEvent, event);
 
     for (let step = 0; step < limit; step++) {
       // After an approval resume, finish any remaining tool calls from the last assistant message
       // before asking the model for the next step.
       const outstanding = unansweredToolCalls(session.messages);
       if (outstanding.length > 0) {
-        const paused = await handleToolCalls(session, outstanding, { isSubagent });
+        const paused = await handleToolCalls(session, outstanding, { isSubagent, onEvent: emit });
         if (paused) return paused;
         continue;
       }
@@ -199,6 +280,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
       const messages = [{ role: 'system', content: buildSystemPrompt(config, { isSubagent }) }, ...trimmed];
       const tools = toolkit.definitions({ isSubagent });
 
+      await emit({ type: 'status', message: 'Thinking...' });
       let response;
       try {
         response = await provider.complete(messages, {
@@ -216,12 +298,20 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
       if (assistant.content) lastReply = assistant.content;
 
       if (!assistant.tool_calls || assistant.tool_calls.length === 0) {
+        await emit({ type: 'status', message: 'Writing reply...' });
         save(session);
         return { status: 'done', reply: assistant.content || '', session };
       }
+      await emit({
+        type: 'status',
+        message: assistant.tool_calls.length === 1 ? 'Calling tool...' : `Calling ${assistant.tool_calls.length} tools...`,
+      });
       save(session);
 
-      const paused = await handleToolCalls(session, unansweredToolCalls(session.messages), { isSubagent });
+      const paused = await handleToolCalls(session, unansweredToolCalls(session.messages), {
+        isSubagent,
+        onEvent: emit,
+      });
       if (paused) return paused;
     }
 
@@ -243,7 +333,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
   }
 
   /** Start a new turn. sessionId null/undefined creates a new session. */
-  async function run(sessionId, userMessage, { onDelta = null, signal = null } = {}) {
+  async function run(sessionId, userMessage, { onDelta = null, signal = null, onEvent = null } = {}) {
     if (!store) throw new Error('Agent has no session store.');
     const text = String(userMessage ?? '').trim();
     if (!text) throw new Error('Message cannot be empty.');
@@ -258,12 +348,12 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
     }
     session.messages.push({ role: 'user', content: text });
     save(session);
-    const res = await loop(session, { onDelta, signal });
+    const res = await loop(session, { onDelta, signal, onEvent });
     return toResult(res);
   }
 
   /** Continue a paused session after the user approves or denies the pending tool call. */
-  async function resume(sessionId, { approvalId, approved, onDelta = null, signal = null } = {}) {
+  async function resume(sessionId, { approvalId, approved, onDelta = null, signal = null, onEvent = null } = {}) {
     if (!store) throw new Error('Agent has no session store.');
     const session = store.get(sessionId);
     if (!session) throw new Error('Session not found.');
@@ -274,19 +364,30 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
     }
     session.pending = null;
 
+    await emitEvent(onEvent, {
+      type: 'status',
+      message: approved ? 'Approval mil gaya — tool chala raha hoon...' : 'Action deny kiya gaya...',
+    });
+    await emitEvent(onEvent, { type: 'tool_start', name: pending.name, args: previewToolArgs(pending.args) });
     let result;
     if (approved) {
       result = await toolkit.execute(pending.name, pending.args, { isSubagent: false });
     } else {
       result = `User denied this action: ${pending.description}. Do not retry it; ask the user how to proceed.`;
     }
+    await emitEvent(onEvent, {
+      type: 'tool_end',
+      name: pending.name,
+      ok: approved && !isErrorResult(result),
+      summary: summarizeToolResult(result),
+    });
     session.messages.push({
       role: 'tool',
       tool_call_id: pending.toolCallId,
       content: truncateToolResult(result, config.maxToolOutput),
     });
     save(session);
-    const res = await loop(session, { onDelta, signal });
+    const res = await loop(session, { onDelta, signal, onEvent });
     return toResult(res);
   }
 
