@@ -128,7 +128,9 @@ node server.js
 # default: http://127.0.0.1:3000
 ```
 
-Default bind `127.0.0.1` hai (sirf local). Bahar expose karna ho to `HOST=0.0.0.0` + `AGENT_TOKEN=<random-secret>` set karo, phir UI ke sidebar me token daalo ya API calls me `x-agent-token` header bhejo. Bina token ke public internet par mat kholo — bash tool ke paas shell access hai.
+Default bind `127.0.0.1` hai (sirf local). Bahar expose karna ho to `HOST=0.0.0.0` + `ACCESS_TOKEN=<random-secret>` set karo. Browser me `/login` par token daalo (30-day HttpOnly signed cookie milta hai) aur header me **Logout** button aa jayega. Scripts/CLI `/api/*` calls me `Authorization: Bearer <ACCESS_TOKEN>` bhej sakte hain (legacy `x-agent-token` bhi chalta hai). `GET /health`, `GET /login`, `POST /api/login`, `POST /api/logout` aur `/styles.css` public hain; baaki sab routes protected hain.
+
+Production me (`NODE_ENV=production` ya Render) `ACCESS_TOKEN` set na ho to app **fail closed** karta hai — har route 503 deta hai (`ACCESS_TOKEN must be set`). Locally bina token ke app bina auth ke chalta hai (warning log hoti hai) — public internet par bina token ke mat kholo, bash tool ke paas shell access hai.
 
 ### Endpoints
 
@@ -141,6 +143,9 @@ Default bind `127.0.0.1` hai (sirf local). Bahar expose karna ho to `HOST=0.0.0.
 | `DELETE` | `/api/sessions/:id` | Session delete karo |
 | `POST` | `/api/chat` | `{ sessionId?, message }` → `{ sessionId, status, reply, approval, messages, title }` |
 | `POST` | `/api/approve` | `{ sessionId, approvalId, approved }` → chat jaisa response |
+| `GET` | `/login` | Login page (public) |
+| `POST` | `/api/login` | `{ token }` → sets 30-day HttpOnly signed cookie (rate-limited: 10 attempts / IP / 10 min) |
+| `POST` | `/api/logout` | Clears auth cookie |
 
 `status` values: `done`, `pending_approval`, `max_iterations`.
 
@@ -148,6 +153,7 @@ Example:
 
 ```bash
 curl -s http://localhost:3000/api/chat \
+  -H 'Authorization: Bearer <ACCESS_TOKEN>' \
   -H 'Content-Type: application/json' \
   -d '{"message":"List the files in this workspace"}'
 ```
@@ -173,7 +179,8 @@ curl -s http://localhost:3000/api/chat \
 | `MAX_CONTEXT_CHARS` | `120000` | Old turns trim threshold |
 | `AUTO_APPROVE` | `0` | `1` = risky bash bina approval (⚠️) |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Server bind |
-| `AGENT_TOKEN` | empty | Optional shared secret for `/api/*` |
+| `ACCESS_TOKEN` | empty | Auth token for UI + API. Required in production (fail closed 503 if missing). Generate with `openssl rand -hex 32`. |
+| `AGENT_TOKEN` | empty | Legacy alias for `ACCESS_TOKEN` (still accepted) |
 | `BRAVE_API_KEY` / `TAVILY_API_KEY` | empty | Optional better web search |
 | `ENABLE_IMAGE_TOOL` | `0` | `1` = Grok image generation tool |
 
@@ -192,7 +199,8 @@ Kya cover hota hai:
 - **Tools** — schema validation, sandbox path checks (including symlink escape), file tools, bash risk classification, timeout/output cap, env secret stripping, memory, HTML→text, DuckDuckGo parsing, web fetch/search.
 - **Agent** — text reply, tool loop, approval pause/deny/approve, multiple tool calls + multiple approvals, `AUTO_APPROVE`, subagent (including blocked risky bash), max iterations, malformed args, provider errors, context trimming.
 - **Sessions** — CRUD, persistence, invalid ids.
-- **Server** — `/health`, static UI, chat/sessions/approve endpoints, `AGENT_TOKEN`, missing-provider 503.
+- **Server** — `/health`, static UI, chat/sessions/approve endpoints, missing-provider 503.
+- **Auth** — no token → 401/redirect, login wrong/right, signed cookie auth, bearer auth, `/health` public, logout, login rate limit (429), production fail-closed 503.
 
 Real API ke saath manual smoke test ke liye `.env` me apni key daalo aur chalao:
 
@@ -215,10 +223,12 @@ uranium-agent/
 ├── LICENSE
 ├── public/
 │   ├── index.html         # chat page
+│   ├── login.html         # login page
 │   ├── styles.css         # dark responsive theme
 │   └── app.js             # UI logic (no framework)
 ├── src/
 │   ├── agent.js           # agent loop, approval pause/resume, subagents
+│   ├── auth.js            # signed cookie sessions, bearer auth, login rate limit
 │   ├── config.js          # env -> config, provider auto-select
 │   ├── env.js             # tiny .env parser
 │   ├── prompt.js          # system prompt
@@ -253,7 +263,8 @@ uranium-agent/
 - **Secrets:** `.env` gitignored; app keys log nahi karta; bash child env se secret-looking variables strip hote hain.
 - **Web fetch:** sirf `http/https` public hosts; localhost aur private IP ranges blocked (basic SSRF guard).
 - **Output caps:** bash output, tool results, web pages, context — sab limited hain.
-- **Limits:** ye ek personal local agent hai, multi-user hardened server nahi. Public deploy karna ho to reverse proxy + auth + container isolation use karo.
+- **Auth:** `ACCESS_TOKEN` set karo (production me mandatory — warna 503 fail closed). Browser `/login` se signed HttpOnly cookie (30 days), API scripts `Authorization: Bearer <ACCESS_TOKEN>`. Login 10 attempts / IP / 10 min tak limited hai.
+- **Limits:** ye ek single-user personal agent hai, multi-user hardened server nahi. Public deploy par `ACCESS_TOKEN` + HTTPS (Render) use karo, aur `AUTO_APPROVE=1` kabhi public par mat chalao.
 
 ---
 
@@ -265,7 +276,7 @@ uranium-agent/
 - Vector embeddings / semantic memory search (abhi keyword search hai)
 - Native Gemini-only features (grounding, file upload) — sirf OpenAI-compatible layer use hoti hai
 - Docker image / one-click deploy config
-- Per-user accounts in web UI (single-user + optional shared token)
+- Per-user accounts in web UI (single-user + shared `ACCESS_TOKEN`)
 
 ---
 

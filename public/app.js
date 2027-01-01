@@ -15,6 +15,7 @@
     chatTitle: $('chatTitle'),
     chatSub: $('chatSub'),
     statusDot: $('statusDot'),
+    logoutBtn: $('logoutBtn'),
     banner: $('banner'),
     messages: $('messages'),
     approvalDock: $('approvalDock'),
@@ -134,7 +135,10 @@
       /* ignore */
     }
     if (!res.ok) {
-      if (res.status === 401) throw new Error('Unauthorized — AGENT_TOKEN set hai. Sidebar me token daalo.');
+      if (res.status === 401) {
+        window.location.href = '/login';
+        throw new Error('Unauthorized — login required.');
+      }
       throw new Error(data.error || `Request failed (HTTP ${res.status})`);
     }
     return data;
@@ -545,6 +549,7 @@
     try {
       const res = await fetch('/health');
       const data = await res.json();
+      if (data.authEnabled && els.logoutBtn) els.logoutBtn.classList.remove('hidden');
       if (data.provider) {
         els.providerBadge.innerHTML = `<b>${escapeHtml(data.provider)}</b> / ${escapeHtml(data.model || '')}`;
         els.statusDot.className = 'status-dot ok';
@@ -583,6 +588,16 @@
   });
   els.menuBtn.addEventListener('click', openSidebar);
   els.overlay.addEventListener('click', closeSidebar);
+  if (els.logoutBtn) {
+    els.logoutBtn.addEventListener('click', async () => {
+      try {
+        await fetch('/api/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+      } catch {
+        /* ignore */
+      }
+      window.location.href = '/login';
+    });
+  }
 
   els.tokenInput.value = state.token;
   els.tokenSave.addEventListener('click', () => {

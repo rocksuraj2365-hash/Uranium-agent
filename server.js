@@ -9,6 +9,7 @@ import { loadConfig } from './src/config.js';
 import { createProvider, ProviderError } from './src/provider.js';
 import { SessionStore } from './src/sessions.js';
 import { createAgent, PENDING } from './src/agent.js';
+import { createAuth, getClientIp } from './src/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -24,14 +25,56 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-function sendJson(res, status, data) {
+function sendJson(res, status, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(body);
+}
+
+function sendHtml(res, status, html, extraHeaders = {}) {
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': Buffer.byteLength(html),
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(html);
+}
+
+function redirect(res, location) {
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
+  res.end();
+}
+
+const FAIL_CLOSED_HTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Uranium Agent — setup required</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0f14; color: #e6edf5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 24px; }
+  .card { max-width: 520px; width: 100%; background: #10161e; border: 1px solid #1f2a38; border-radius: 16px; padding: 28px; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+  .mark { font-size: 38px; filter: drop-shadow(0 0 16px rgba(126,231,135,.45)); }
+  h1 { font-size: 22px; margin: 10px 0 8px; }
+  p { color: #8b9bb0; line-height: 1.55; margin: 0 0 12px; }
+  code { background: #151d28; border: 1px solid #1f2a38; border-radius: 6px; padding: 2px 6px; font-family: ui-monospace, Menlo, Consolas, monospace; color: #7ee787; }
+</style></head>
+<body><div class="card"><div class="mark">⚡</div><h1>ACCESS_TOKEN required</h1>
+<p>This production deployment is locked down because authentication is not configured.</p>
+<p>Set <code>ACCESS_TOKEN</code> in the environment (for example on Render) and redeploy. Until then, all routes fail closed.</p>
+</div></body></html>`;
+
+function serveLoginPage(res) {
+  try {
+    const html = fs.readFileSync(path.join(PUBLIC_DIR, 'login.html'), 'utf8');
+    return sendHtml(res, 200, html);
+  } catch {
+    return sendHtml(res, 500, 'Login page missing.');
+  }
 }
 
 function readJsonBody(req) {
@@ -92,12 +135,33 @@ function resultPayload(result) {
 }
 
 export function createAppServer({ config, provider, store, agent }) {
+  const auth = createAuth({
+    token: config.authToken ?? config.accessToken ?? config.agentToken ?? '',
+    isProduction: config.isProduction ?? (process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER)),
+  });
+  if (!auth.enabled && !auth.failClosed) {
+    console.warn('⚠ ACCESS_TOKEN is not set — authentication is disabled (local development only).');
+  }
+
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = decodeURIComponent(url.pathname);
     const method = req.method || 'GET';
 
     try {
+      // Production without ACCESS_TOKEN: fail closed on every route.
+      if (auth.failClosed) {
+        const wantsJson =
+          pathname.startsWith('/api/') ||
+          pathname === '/health' ||
+          String(req.headers.accept || '').includes('application/json');
+        if (wantsJson) {
+          return sendJson(res, 503, { error: 'Server authentication is not configured. Set ACCESS_TOKEN.' });
+        }
+        return sendHtml(res, 503, FAIL_CLOSED_HTML);
+      }
+
+      // Public health endpoint (no auth).
       if (method === 'GET' && pathname === '/health') {
         return sendJson(res, 200, {
           ok: true,
@@ -107,22 +171,60 @@ export function createAppServer({ config, provider, store, agent }) {
           autoApprove: config.autoApprove,
           workspace: config.workspaceRoot,
           uptimeSeconds: Math.round(process.uptime()),
+          authEnabled: auth.enabled,
         });
       }
 
-      // API routes. Production deployments fail closed until AGENT_TOKEN is configured.
-      if (pathname.startsWith('/api/')) {
-        if (process.env.NODE_ENV === 'production' && !config.agentToken) {
-          return sendJson(res, 503, { error: 'Server authentication is not configured.' });
-        }
-        if (config.agentToken) {
-          const header = req.headers['x-agent-token'] || '';
-          const auth = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-          if (header !== config.agentToken && auth !== config.agentToken) {
-            return sendJson(res, 401, { error: 'Unauthorized. Send x-agent-token header.' });
-          }
-        }
+      // Login/logout endpoints (public).
+      if (method === 'GET' && pathname === '/login') {
+        if (!auth.enabled) return redirect(res, '/');
+        if (auth.hasValidCookie(req)) return redirect(res, '/');
+        return serveLoginPage(res);
+      }
 
+      if (method === 'POST' && pathname === '/api/login') {
+        if (!auth.enabled) return sendJson(res, 400, { error: 'Authentication is not configured.' });
+        const rate = auth.checkLoginRate(getClientIp(req));
+        if (!rate.allowed) {
+          return sendJson(
+            res,
+            429,
+            { error: 'Too many login attempts. Try again later.' },
+            { 'Retry-After': String(Math.ceil(rate.retryAfterMs / 1000)) }
+          );
+        }
+        const body = await readJsonBody(req);
+        const supplied = typeof body.token === 'string' ? body.token.trim() : '';
+        if (!supplied) return sendJson(res, 400, { error: 'token is required.' });
+        if (!auth.safeEqual(supplied, auth.token)) {
+          return sendJson(res, 401, { error: 'Invalid token.' });
+        }
+        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': auth.loginCookie(req) });
+      }
+
+      if (method === 'POST' && pathname === '/api/logout') {
+        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': auth.clearCookie(req) });
+      }
+
+      // styles.css must load on the login page without authentication.
+      if ((method === 'GET' || method === 'HEAD') && pathname === '/styles.css') {
+        if (serveStatic(req, res, pathname)) return;
+      }
+
+      // Everything else requires auth when ACCESS_TOKEN is configured.
+      if (auth.enabled) {
+        const isApi = pathname.startsWith('/api/');
+        if (!auth.isAuthenticated(req, { allowApiToken: isApi })) {
+          if (isApi) {
+            return sendJson(res, 401, { error: 'Unauthorized.' }, { 'WWW-Authenticate': 'Bearer' });
+          }
+          if (method === 'GET' || method === 'HEAD') return redirect(res, '/login');
+          return sendJson(res, 401, { error: 'Unauthorized.' });
+        }
+      }
+
+      // API routes.
+      if (pathname.startsWith('/api/')) {
         if (!provider || !agent) {
           return sendJson(res, 503, {
             error: config.providerError || 'AI provider is not configured. Add a key to .env and restart.',

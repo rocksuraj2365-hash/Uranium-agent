@@ -93,7 +93,11 @@ export function loadConfig(env = process.env) {
     tavilyApiKey: env.TAVILY_API_KEY || '',
     port: num(env.PORT, 3000),
     host: env.HOST || '127.0.0.1',
-    agentToken: env.AGENT_TOKEN || '',
+    accessToken: String(env.ACCESS_TOKEN || '').trim(),
+    agentToken: String(env.AGENT_TOKEN || '').trim(),
+    // ACCESS_TOKEN is the primary auth secret; AGENT_TOKEN remains a legacy alias.
+    authToken: String(env.ACCESS_TOKEN || env.AGENT_TOKEN || '').trim(),
+    isProduction: env.NODE_ENV === 'production' || Boolean(env.RENDER && !['0', 'false'].includes(String(env.RENDER).toLowerCase())),
     provider: providerInfo,
     providerError,
   };
