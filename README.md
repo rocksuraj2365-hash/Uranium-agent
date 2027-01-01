@@ -12,12 +12,14 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 
 - **Do providers, ek interface** — Gemini (`generativelanguage.googleapis.com/v1beta/openai`) aur xAI Grok (`api.x.ai/v1`), dono OpenAI-compatible chat completions + tool calling use karte hain.
 - **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions) plus authorized security testing locked to `SECURITY_ALLOWED_TARGETS`.
-- **39 built-in tools** — bash, file tools, web search/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents, and 8 scope-locked authorized security tools.
+- **49 built-in tools** — bash, file tools, ZIP delivery, web search/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents + named profiles, automations/scheduling, and 8 scope-locked authorized security tools.
+- **File delivery + ZIP** — `create_zip` selected files/folders (ya poora workspace) ko zero-dependency ZIP me `generated/<name>.zip` par save karta hai. Generated files UI me downloadable cards aur Files panel se download/delete ho sakte hain (`GET /api/files`, `GET /api/files/<name>`, `DELETE /api/files/<name>`).
+- **Automations / scheduling** — persistent scheduled prompts (`data/automations.json`), cron 5-field ya `every N minutes`. In-process scheduler (server ke saath, every 30s) due automations ko `agent.run` se chalata hai aur JSONL log `data/automation-runs.log` me likhta hai. Tools + HTTP API + UI Automations panel.
 - **Memory wiki** — `memory/profile.md`, `memory/preferences.md`, `memory/topics/<name>.md` + legacy `memory/*.md`.
 - **Skills** — `./skills/<name>/SKILL.md` playbooks (`list_skills`, `load_skill`); 3 example skills shipped: `pdf-report`, `code-review`, `research-brief`.
 - **Approval guard** — risky bash commands, GitHub writes aur non-GET `http_request` pause hokar user se permission maangte hain. `AUTO_APPROVE=1` se bypass (not recommended). Har tool call SSE par `tool_start` / `tool_end` events deta hai.
 - **Workspace sandbox** — har file tool sirf `WORKSPACE_ROOT` ke andar kaam karta hai. `../`, absolute paths aur symlink escapes block hote hain. Network tools localhost/private IPs block karte hain (SSRF guard).
-- **Subagents** — `spawn_subagent` ek ya parallel me up to 4 child agents chala sakta hai, har ek ke liye optional restricted tool allowlist ke saath. Child risky tools use nahi kar sakta aur nested subagents nahi bana sakta.
+- **Subagents** — `spawn_subagent` ek ya parallel me up to 4 child agents chala sakta hai, optional restricted tool allowlist ya named reusable profile ke saath. Results me generated file paths bhi aate hain aur child tool events SSE me forward hote hain. Profiles `data/agents.json` me save hote hain (`create_subagent_profile`, `list_subagent_profiles`, `run_subagent_profile`). Child risky tools use nahi kar sakta aur nested subagents nahi bana sakta.
 - **Sessions** — `./data/sessions/<id>.json` me persist hote hain, pending approval aur todo list bhi — server restart ke baad bhi resume hota hai.
 - **Web UI** — dark, responsive, mobile-friendly chat page: session list, tool-call cards, approval buttons, aur live animated progress SSE ke through.
 - **CLI** — one-shot `node cli.js "prompt"` ya interactive mode.
@@ -87,6 +89,8 @@ GROK_MODEL=grok-4
 | `list_dir` | Directory listing with sizes | ❌ |
 | `grep` | Regex content search (glob filter, ignore_case, max_results) | ❌ |
 | `find` | Glob se files dhoondo (`**/*.js` etc.) | ❌ |
+| `create_zip` | Selected files/folders (ya whole workspace) ko `generated/<name>.zip` me zip karo; path, size, file count return | ❌ |
+| `list_generated_files` | `generated/` ki files size + mtime ke saath list karo | ❌ |
 | `web_search` | Tavily key → Brave key → free DuckDuckGo HTML (no paid key needed) | ❌ |
 | `web_fetch` | Public page fetch karke readable markdown-ish text (links, headings, lists, tables) | ❌ |
 | `http_request` | Direct HTTP GET/POST/PUT/PATCH/DELETE; SSRF guard + redirect validation | ✅ non-GET par |
@@ -109,7 +113,15 @@ GROK_MODEL=grok-4
 | `github_read_file` | Repo se file padho ya directory list karo | ❌ |
 | `github_write_file` | Repo me file create/update karo (API commit) | ✅ |
 | `github_list_commits` | Repo ke recent commits list karo | ❌ |
-| `spawn_subagent` | 1 ya parallel up to 4 child agents (optional per-child tool allowlist) | ❌ (child me risky tools denied) |
+| `spawn_subagent` | 1 ya parallel up to 4 child agents (optional per-child tool allowlist ya `profile` name); result me file outputs | ❌ (child me risky tools denied) |
+| `create_subagent_profile` | Named reusable subagent profile `data/agents.json` me save karo | ❌ |
+| `list_subagent_profiles` | Saved subagent profiles list karo | ❌ |
+| `run_subagent_profile` | Saved profile ko task ke saath chalao | ❌ (child me risky tools denied) |
+| `create_automation` | Scheduled prompt banao (cron 5-field ya `every N minutes`) | ❌ |
+| `list_automations` | Saari automations list karo | ❌ |
+| `update_automation` | Automation enable/disable ya edit karo | ❌ |
+| `delete_automation` | Automation delete karo | ❌ |
+| `run_automation_now` | Automation ko turant chalao aur result lo | ❌ |
 | `dns_lookup` | Scope-locked A/AAAA/MX/TXT/NS lookup | ❌ |
 | `whois_lookup` | Scope-locked WHOIS (CLI ya RDAP fallback) | ❌ |
 | `tls_info` | Scope-locked TLS cert subject/issuer/validity/SANs + TLS versions | ❌ |
@@ -136,6 +148,26 @@ docker run --rm -p 3000:3000 --env-file .env -e HOST=0.0.0.0 max-ai
 ```
 
 `render.yaml` optional Render Docker blueprint ke liye included hai.
+
+### 📁 Files, Automations & Subagent profiles
+
+**Files API**
+- `GET /api/files` — `generated/` ki files (`name`, `size`, `mtime`, `path`, `url`)
+- `GET /api/files/<name>` — file download (`Content-Disposition: attachment`), safe path check (traversal blocked)
+- `DELETE /api/files/<name>` — generated file delete
+- UI me chat tool results ke neeche downloadable file cards + topbar **Files** panel.
+
+**Automations API**
+- `GET /api/automations` — list
+- `POST /api/automations` — create `{name, schedule, prompt, enabled?}`
+- `PATCH /api/automations/:id` — enable/disable/edit
+- `DELETE /api/automations/:id` — delete
+- `POST /api/automations/:id/run` — run now
+- Store: `data/automations.json`; run log: `data/automation-runs.log`; scheduler server start par ON (30s tick), tests me manually `tick()`.
+
+**Subagent profiles**
+- Stored in `data/agents.json` as `{name, description, systemPrompt, allowedTools}`.
+- `spawn_subagent` me `profile` (ya `tasks[].profile`) pass karo; profile ka `systemPrompt` + `allowedTools` child par apply hote hain.
 
 ### Approval guard kaise kaam karta hai
 
@@ -195,6 +227,9 @@ Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short descript
 | `GITHUB_TOKEN` | Optional; GitHub tools enable karta hai |
 | `WORKSPACE_ROOT` | Sandbox root (default current dir) |
 | `GENERATED_DIR` / `MEMORY_DIR` / `SKILLS_DIR` | Optional folder overrides |
+| `AUTOMATIONS_ENABLED` | `1` = server ke saath scheduler start (default `1`) |
+| `AUTOMATION_INTERVAL_MS` | Scheduler tick interval (default `30000`) |
+| `AUTOMATIONS_FILE` / `AGENTS_FILE` / `AUTOMATION_LOG_FILE` | Optional storage overrides |
 | `AUTO_APPROVE` | `1` = approvals bypass (not recommended) |
 | `MAX_ITERATIONS`, `MAX_TOOL_OUTPUT`, `MAX_CONTEXT_CHARS` | Agent loop limits |
 | `ACCESS_TOKEN` / `AGENT_TOKEN` | Web UI/API auth token |
@@ -222,7 +257,7 @@ npm test
 node --check server.js
 ```
 
-Tests mock provider use karte hain — koi API key nahi chahiye. New tools (memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS, prompt, branding) sab cover hain.
+Tests mock provider use karte hain — koi API key nahi chahiye. New tools (memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS, prompt, branding, ZIP/file delivery + files API, automation cron/store/scheduler, subagent profiles) sab cover hain.
 
 ---
 
@@ -231,12 +266,14 @@ Tests mock provider use karte hain — koi API key nahi chahiye. New tools (memo
 ```
 server.js              # HTTP server + SSE + auth
 cli.js                 # CLI
-src/agent.js           # agent loop, approvals, subagents
+src/agent.js           # agent loop, approvals, subagents + profiles + file outputs
+src/automations.js     # cron matcher, automation store, scheduler
+src/subagent-profiles.js # named reusable subagent profiles store
 src/prompt.js          # Max AI system prompt
 src/provider.js        # Gemini/Grok OpenAI-compatible client
 src/config.js          # env config
 src/sessions.js        # JSON session store
-src/tools/             # tool registry + implementations (security.js = scope-locked toolkit)
+src/tools/             # tool registry + implementations (files.js = ZIP delivery, automations.js, subagents.js, security.js)
 Dockerfile             # Debian bookworm + Node 20 + pentest CLIs
 skills/                # example SKILL.md playbooks
 public/                # chat UI + login page

@@ -23,6 +23,20 @@
     input: $('input'),
     sendBtn: $('sendBtn'),
     srStatus: $('srStatus'),
+    filesBtn: $('filesBtn'),
+    autoBtn: $('autoBtn'),
+    panelBackdrop: $('panelBackdrop'),
+    filesPanel: $('filesPanel'),
+    filesClose: $('filesClose'),
+    filesRefresh: $('filesRefresh'),
+    filesList: $('filesList'),
+    automationsPanel: $('automationsPanel'),
+    autoClose: $('autoClose'),
+    automationForm: $('automationForm'),
+    autoName: $('autoName'),
+    autoSchedule: $('autoSchedule'),
+    autoPrompt: $('autoPrompt'),
+    automationsList: $('automationsList'),
   };
 
   const welcomeNode = $('welcome').cloneNode(true);
@@ -36,6 +50,8 @@
     token: localStorage.getItem('uranium_token') || '',
     error: null,
     live: null,
+    files: [],
+    automations: [],
   };
 
   /* ---------------- helpers ---------------- */
@@ -245,6 +261,215 @@
     return str.length > n ? `${str.slice(0, n)}…` : str;
   }
 
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  }
+
+  function fileIcon(name) {
+    const ext = String(name || '').toLowerCase().split('.').pop();
+    if (ext === 'zip') return '🗜️';
+    if (ext === 'pdf') return '📕';
+    if (['docx', 'doc', 'md', 'txt'].includes(ext)) return '📄';
+    if (['xlsx', 'xls', 'csv'].includes(ext)) return '📊';
+    if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) return '🖼️';
+    if (['mp3', 'wav', 'ogg'].includes(ext)) return '🎵';
+    return '📦';
+  }
+
+  function extractGeneratedPaths(text) {
+    const found = new Set();
+    const str = String(text || '');
+    for (const match of str.matchAll(/generated\/[A-Za-z0-9._\-]+/g)) {
+      found.add(match[0]);
+    }
+    return [...found];
+  }
+
+  function downloadUrl(name) {
+    return `/api/files/${encodeURIComponent(name)}`;
+  }
+
+  function makeFileCard(name, meta = {}, { showDelete = false } = {}) {
+    const cleanName = String(name).replace(/^generated\//, '');
+    const card = document.createElement('div');
+    card.className = 'file-card';
+    const icon = document.createElement('span');
+    icon.className = 'file-icon';
+    icon.textContent = fileIcon(cleanName);
+    const info = document.createElement('div');
+    info.className = 'file-info';
+    const title = document.createElement('div');
+    title.className = 'file-name';
+    title.textContent = cleanName;
+    const sub = document.createElement('div');
+    sub.className = 'file-meta';
+    const bits = [];
+    if (meta.size !== undefined) bits.push(formatBytes(meta.size));
+    if (meta.mtime || meta.modifiedAt) bits.push(formatDate(meta.mtime || meta.modifiedAt));
+    sub.textContent = bits.join(' · ') || 'generated file';
+    info.append(title, sub);
+    const link = document.createElement('a');
+    link.className = 'btn btn-ghost btn-sm file-download';
+    link.href = downloadUrl(cleanName);
+    link.setAttribute('download', cleanName);
+    link.textContent = '⬇ Download';
+    card.append(icon, info, link);
+    if (showDelete) {
+      const del = document.createElement('button');
+      del.className = 'file-delete';
+      del.type = 'button';
+      del.title = 'Delete file';
+      del.textContent = '✕';
+      del.addEventListener('click', async () => {
+        if (!confirm(`Delete generated/${cleanName}?`)) return;
+        try {
+          await api(downloadUrl(cleanName), { method: 'DELETE' });
+          await loadFiles();
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+      card.appendChild(del);
+    }
+    return card;
+  }
+
+  function renderFiles() {
+    els.filesList.innerHTML = '';
+    if (!state.files.length) {
+      els.filesList.innerHTML = '<div class="empty-hint">No generated files yet. Ask Max AI to create a document, image or ZIP.</div>';
+      return;
+    }
+    for (const f of state.files) {
+      els.filesList.appendChild(makeFileCard(f.name, f, { showDelete: true }));
+    }
+  }
+
+  async function loadFiles() {
+    try {
+      const data = await api('/api/files');
+      state.files = data.files || [];
+      renderFiles();
+    } catch (err) {
+      if (els.filesList) {
+        els.filesList.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+      }
+    }
+  }
+
+  function renderAutomations() {
+    els.automationsList.innerHTML = '';
+    if (!state.automations.length) {
+      els.automationsList.innerHTML = '<div class="empty-hint">No automations yet. Create one above.</div>';
+      return;
+    }
+    for (const a of state.automations) {
+      const card = document.createElement('div');
+      card.className = `automation-card${a.enabled ? '' : ' disabled'}`;
+      const head = document.createElement('div');
+      head.className = 'automation-head';
+      const title = document.createElement('div');
+      title.className = 'automation-name';
+      title.textContent = a.name;
+      const badge = document.createElement('span');
+      badge.className = `automation-badge ${a.enabled ? 'on' : 'off'}`;
+      badge.textContent = a.enabled ? 'enabled' : 'disabled';
+      head.append(title, badge);
+      const meta = document.createElement('div');
+      meta.className = 'automation-meta';
+      meta.textContent = `⏱ ${a.schedule} · next: ${a.nextRunAt ? formatDate(a.nextRunAt) : '—'} · last: ${a.lastRunAt ? formatDate(a.lastRunAt) : 'never'}`;
+      const prompt = document.createElement('div');
+      prompt.className = 'automation-prompt';
+      prompt.textContent = a.prompt;
+      const actions = document.createElement('div');
+      actions.className = 'automation-actions';
+      const toggle = document.createElement('button');
+      toggle.className = 'btn btn-ghost btn-sm';
+      toggle.type = 'button';
+      toggle.textContent = a.enabled ? 'Disable' : 'Enable';
+      toggle.addEventListener('click', async () => {
+        try {
+          await api(`/api/automations/${encodeURIComponent(a.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ enabled: !a.enabled }),
+          });
+          await loadAutomations();
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+      const run = document.createElement('button');
+      run.className = 'btn btn-primary btn-sm';
+      run.type = 'button';
+      run.textContent = state.busy ? 'Running…' : '▶ Run now';
+      run.addEventListener('click', async () => {
+        try {
+          await api(`/api/automations/${encodeURIComponent(a.id)}/run`, { method: 'POST', body: '{}' });
+          await loadAutomations();
+          await loadSessions();
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+      const del = document.createElement('button');
+      del.className = 'btn btn-deny btn-sm';
+      del.type = 'button';
+      del.textContent = 'Delete';
+      del.addEventListener('click', async () => {
+        if (!confirm(`Delete automation "${a.name}"?`)) return;
+        try {
+          await api(`/api/automations/${encodeURIComponent(a.id)}`, { method: 'DELETE' });
+          await loadAutomations();
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+      actions.append(toggle, run, del);
+      card.append(head, meta, prompt, actions);
+      if (a.lastResult) {
+        const last = document.createElement('div');
+        last.className = 'automation-last';
+        last.textContent = `Last result: ${truncate(String(a.lastResult).replace(/\s+/g, ' '), 180)}`;
+        card.appendChild(last);
+      }
+      els.automationsList.appendChild(card);
+    }
+  }
+
+  async function loadAutomations() {
+    try {
+      const data = await api('/api/automations');
+      state.automations = data.automations || [];
+      renderAutomations();
+    } catch (err) {
+      if (els.automationsList) {
+        els.automationsList.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+      }
+    }
+  }
+
+  function closePanels() {
+    els.filesPanel.classList.add('hidden');
+    els.automationsPanel.classList.add('hidden');
+    els.panelBackdrop.classList.add('hidden');
+  }
+
+  function openPanel(which) {
+    closePanels();
+    if (which === 'files') {
+      els.filesPanel.classList.remove('hidden');
+      loadFiles();
+    } else {
+      els.automationsPanel.classList.remove('hidden');
+      loadAutomations();
+    }
+    els.panelBackdrop.classList.remove('hidden');
+  }
+
   /* ---------------- sidebar ---------------- */
   function openSidebar() {
     els.sidebar.classList.add('open');
@@ -363,6 +588,21 @@
     }
 
     details.append(summary, body);
+
+    const generated = extractGeneratedPaths(resultText);
+    if (generated.length) {
+      const wrap = document.createElement('div');
+      wrap.className = 'tool-result-wrap';
+      const cards = document.createElement('div');
+      cards.className = 'file-cards';
+      for (const p of generated) {
+        const name = p.replace(/^generated\//, '');
+        const meta = state.files.find((f) => f.name === name) || {};
+        cards.appendChild(makeFileCard(name, meta));
+      }
+      wrap.append(details, cards);
+      return wrap;
+    }
     return details;
   }
 
@@ -479,6 +719,7 @@
       state.live.status = ev.ok
         ? 'Result mil gaya — aage soch raha hoon...'
         : 'Tool me error aaya — sambhal raha hoon...';
+      if (ev.summary && /generated\//.test(String(ev.summary))) loadFiles();
       setSrStatus(state.live.status);
       syncLive();
     } else if (ev.type === 'approval_required') {
@@ -686,6 +927,7 @@
       const s = state.sessions.find((x) => x.id === state.sessionId);
       if (s) s.title = data.title;
     }
+    loadFiles();
   }
 
   async function sendMessage(text) {
@@ -834,9 +1076,36 @@
     loadSessions();
   });
 
+  if (els.filesBtn) els.filesBtn.addEventListener('click', () => openPanel('files'));
+  if (els.autoBtn) els.autoBtn.addEventListener('click', () => openPanel('automations'));
+  if (els.filesClose) els.filesClose.addEventListener('click', closePanels);
+  if (els.autoClose) els.autoClose.addEventListener('click', closePanels);
+  if (els.panelBackdrop) els.panelBackdrop.addEventListener('click', closePanels);
+  if (els.filesRefresh) els.filesRefresh.addEventListener('click', loadFiles);
+  if (els.automationForm) {
+    els.automationForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const payload = {
+        name: els.autoName.value.trim(),
+        schedule: els.autoSchedule.value.trim(),
+        prompt: els.autoPrompt.value.trim(),
+      };
+      if (!payload.name || !payload.schedule || !payload.prompt) return;
+      try {
+        await api('/api/automations', { method: 'POST', body: JSON.stringify(payload) });
+        els.automationForm.reset();
+        await loadAutomations();
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+  }
+
   bindChips();
   loadHealth();
   loadSessions();
+  loadFiles();
+  loadAutomations();
   refresh();
   els.input.focus();
 })();

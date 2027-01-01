@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import { createToolkit } from './tools/index.js';
 import { buildSystemPrompt } from './prompt.js';
 import { makeTitle } from './sessions.js';
+import { SubagentProfileStore } from './subagent-profiles.js';
+import { AutomationStore, runAutomationNow as runAutomationTask } from './automations.js';
 
 export const PENDING = 'pending_approval';
 
@@ -153,32 +155,66 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
   let toolkit = providedToolkit;
   let subagentActive = false;
 
-  async function runSubagent(args) {
+  function collectFileOutputs(messages) {
+    const found = new Set();
+    for (const m of messages || []) {
+      if (m.role !== 'tool') continue;
+      const text = String(m.content || '');
+      for (const match of text.matchAll(/generated\/[A-Za-z0-9._\-/]+/g)) found.add(match[0].replace(/[.,;:]+$/, ''));
+      for (const match of text.matchAll(/Wrote \d+ chars to ([^\s]+)/g)) found.add(match[1]);
+    }
+    return [...found];
+  }
+
+  async function runSubagent(args, parentOnEvent = null) {
     if (subagentActive) return 'Error: subagents cannot spawn further subagents.';
+    const profileStore = config.agentsFile ? new SubagentProfileStore(config.agentsFile) : null;
+    const loadProfile = (name) => {
+      if (!name) return null;
+      const profile = profileStore ? profileStore.get(String(name)) : null;
+      if (!profile) throw new Error(`Subagent profile "${name}" not found. Create it first with create_subagent_profile.`);
+      return profile;
+    };
     const briefs = [];
-    if (Array.isArray(args?.tasks)) {
-      if (args.tasks.length === 0) return 'Error: tasks must not be empty.';
-      if (args.tasks.length > 4) return 'Error: at most 4 subagent tasks are allowed in parallel.';
-      for (let i = 0; i < args.tasks.length; i++) {
-        const item = args.tasks[i] || {};
-        const task = String(item.task || '').trim();
-        if (!task) return `Error: tasks[${i}].task is required.`;
+    try {
+      if (Array.isArray(args?.tasks)) {
+        if (args.tasks.length === 0) return 'Error: tasks must not be empty.';
+        if (args.tasks.length > 4) return 'Error: at most 4 subagent tasks are allowed in parallel.';
+        for (let i = 0; i < args.tasks.length; i++) {
+          const item = args.tasks[i] || {};
+          const profile = loadProfile(item.profile || args?.profile);
+          const task = String(item.task || profile?.description || '').trim();
+          if (!task) return `Error: tasks[${i}].task is required.`;
+          briefs.push({
+            task,
+            context: item.context ?? args?.context,
+            tools: Array.isArray(item.tools)
+              ? item.tools.map(String)
+              : profile?.allowedTools?.length
+                ? profile.allowedTools.map(String)
+                : null,
+            profile,
+            label: item.label ? String(item.label) : profile?.name || `Subagent ${i + 1}`,
+          });
+        }
+      } else {
+        const profile = loadProfile(args?.profile);
+        const task = String(args?.task || profile?.description || '').trim();
+        if (!task) return 'Error: task is required (or pass a tasks array).';
         briefs.push({
           task,
-          context: item.context,
-          tools: Array.isArray(item.tools) ? item.tools.map(String) : null,
-          label: item.label ? String(item.label) : `Subagent ${i + 1}`,
+          context: args?.context,
+          tools: Array.isArray(args?.tools)
+            ? args.tools.map(String)
+            : profile?.allowedTools?.length
+              ? profile.allowedTools.map(String)
+              : null,
+          profile,
+          label: profile?.name || 'Subagent',
         });
       }
-    } else {
-      const task = String(args?.task || '').trim();
-      if (!task) return 'Error: task is required (or pass a tasks array).';
-      briefs.push({
-        task,
-        context: args?.context,
-        tools: Array.isArray(args?.tools) ? args.tools.map(String) : null,
-        label: 'Subagent',
-      });
+    } catch (err) {
+      return `Error: ${err?.message || String(err)}`;
     }
     if (briefs.length > 4) return 'Error: at most 4 subagent tasks are allowed in parallel.';
 
@@ -194,11 +230,17 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
             maxIterations: Math.min(8, config.maxIterations),
             onDelta: null,
             signal: null,
+            systemPromptExtra: brief.profile?.systemPrompt || null,
+            forwardEvents: true,
+            onEvent: parentOnEvent,
           });
-          const reply = result.reply && result.reply.trim() ? result.reply.trim() : '(subagent returned no answer)';
-          return result.status === 'max_iterations'
-            ? `${reply}\n[subagent stopped at its iteration limit]`
-            : reply;
+          let reply = result.reply && result.reply.trim() ? result.reply.trim() : '(subagent returned no answer)';
+          if (result.status === 'max_iterations') reply = `${reply}\n[subagent stopped at its iteration limit]`;
+          const files = collectFileOutputs(result.session?.messages || []);
+          if (files.length) {
+            reply += `\n\nFiles:\n${files.map((f) => `- ${f}`).join('\n')}`;
+          }
+          return reply;
         } catch (err) {
           return `Subagent failed: ${err?.message || String(err)}`;
         }
@@ -211,8 +253,15 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
     }
   }
 
+  async function runAutomationTool(id) {
+    if (!store) throw new Error('Agent has no session store.');
+    const automationStore = new AutomationStore(config.automationsFile);
+    const runner = { run: (_sessionId, prompt, opts) => run(null, prompt, opts) };
+    return runAutomationTask({ store: automationStore, config, runner, id });
+  }
+
   if (!toolkit) {
-    toolkit = createToolkit({ config, runSubagent });
+    toolkit = createToolkit({ config, runSubagent, runAutomationNow: runAutomationTool });
   }
 
   function save(session) {
@@ -273,7 +322,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
           }
         } else {
           await emitEvent(onEvent, { type: 'tool_start', name, args: previewToolArgs(parsed.value) });
-          result = await toolkit.execute(name, parsed.value, { isSubagent, allowedTools, session });
+          result = await toolkit.execute(name, parsed.value, { isSubagent, allowedTools, session, onEvent });
           await emitEvent(onEvent, {
             type: 'tool_end',
             name,
@@ -295,11 +344,12 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
 
   async function loop(
     session,
-    { isSubagent = false, onDelta = null, signal = null, maxIterations, onEvent = null, allowedTools = null } = {}
+    { isSubagent = false, onDelta = null, signal = null, maxIterations, onEvent = null, allowedTools = null, systemPromptExtra = null, forwardEvents = false } = {}
   ) {
     const limit = maxIterations || config.maxIterations;
     let lastReply = '';
-    const emit = (event) => emitEvent(isSubagent ? null : onEvent, event);
+    const emit = (event) =>
+      emitEvent(isSubagent && !forwardEvents ? null : onEvent, isSubagent ? { ...event, subagent: true } : event);
 
     for (let step = 0; step < limit; step++) {
       // After an approval resume, finish any remaining tool calls from the last assistant message
@@ -312,7 +362,9 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
       }
 
       const trimmed = trimMessages(session.messages, config.maxContextChars);
-      const messages = [{ role: 'system', content: buildSystemPrompt(config, { isSubagent }) }, ...trimmed];
+      let systemPrompt = buildSystemPrompt(config, { isSubagent });
+      if (systemPromptExtra) systemPrompt += `\n\n## Profile instructions\n${systemPromptExtra}`;
+      const messages = [{ role: 'system', content: systemPrompt }, ...trimmed];
       const tools = toolkit.definitions({ isSubagent, allowedTools });
 
       await emit({ type: 'status', message: 'Thinking...' });

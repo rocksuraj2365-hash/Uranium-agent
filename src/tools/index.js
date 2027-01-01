@@ -1,6 +1,9 @@
 // Tool registry: OpenAI function-calling schemas + local executors.
 import { classifyBashCommand, runBash } from './bash.js';
 import { readFile, writeFile, editFile, deleteFile, listDir, grep, find } from './fs-tools.js';
+import { createZipTool, listGeneratedFilesTool } from './files.js';
+import { AUTOMATION_TOOL_DEFINITIONS, createAutomationHandlers } from './automations.js';
+import { SUBAGENT_PROFILE_TOOL_DEFINITIONS, createSubagentProfileHandlers } from './subagents.js';
 import { webSearch, webFetch } from './web.js';
 import { remember, recall } from './memory.js';
 import { rememberFact, recallFacts, updateProfile, readMemoryIndex } from './memory-wiki.js';
@@ -106,6 +109,25 @@ export const TOOL_DEFINITIONS = [
       path: { type: 'string', description: 'Directory to search (default ".").' },
     },
     ['pattern']
+  ),
+  fn(
+    'create_zip',
+    'Create a ZIP archive in generated/<name>.zip from selected workspace files/folders (paths array) or the whole workspace when paths is omitted. Returns path, size and file count.',
+    {
+      name: { type: 'string', description: 'Archive file name (default archive-<timestamp>.zip).' },
+      paths: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Workspace-relative files/folders to zip. Omit or empty to zip the whole workspace.',
+      },
+    },
+    []
+  ),
+  fn(
+    'list_generated_files',
+    'List files available in generated/ with size and modified time.',
+    {},
+    []
   ),
   fn(
     'web_search',
@@ -217,8 +239,9 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'spawn_subagent',
-    'Run up to 4 focused child agents (in parallel with `tasks`) or one child (with `task`). Each gets its own prompt, optional restricted tool list, and returns its final answer. Subagents cannot spawn more subagents or run risky tools.',
+    'Run up to 4 focused child agents (in parallel with `tasks`) or one child (with `task`). Each gets its own prompt, optional restricted tool list or a named reusable profile, and returns its final answer plus any generated file paths. Subagents cannot spawn more subagents or run risky tools.',
     {
+      profile: { type: 'string', description: 'Optional saved subagent profile name (from list_subagent_profiles).' },
       task: { type: 'string', description: 'Full, self-contained instructions for one subagent.' },
       context: { type: 'string', description: 'Optional extra context for the single subagent.' },
       tasks: {
@@ -229,6 +252,7 @@ export const TOOL_DEFINITIONS = [
           properties: {
             task: { type: 'string' },
             context: { type: 'string' },
+            profile: { type: 'string' },
             tools: { type: 'array', items: { type: 'string' } },
           },
           required: ['task'],
@@ -238,6 +262,8 @@ export const TOOL_DEFINITIONS = [
     },
     []
   ),
+  ...AUTOMATION_TOOL_DEFINITIONS,
+  ...SUBAGENT_PROFILE_TOOL_DEFINITIONS,
   fn(
     'generate_image',
     'Generate an image from a text prompt using Gemini image models and save it under generated/. Returns the saved file path.',
@@ -425,9 +451,11 @@ export const TOOL_DEFINITIONS = [
 export const TOOL_NAMES = TOOL_DEFINITIONS.map((t) => t.function.name);
 export const SUBAGENT_BLOCKED_TOOLS = new Set(['spawn_subagent']);
 
-export function createToolkit({ config, runSubagent, fetchImpl = globalThis.fetch }) {
+export function createToolkit({ config, runSubagent, runAutomationNow, fetchImpl = globalThis.fetch }) {
   const root = config.workspaceRoot;
   const fsOpts = { maxOutput: config.maxToolOutput };
+  const automationHandlers = createAutomationHandlers({ config, runAutomationNowFn: runAutomationNow });
+  const profileHandlers = createSubagentProfileHandlers({ config, runSubagent });
 
   const handlers = {
     async bash(args) {
@@ -453,6 +481,12 @@ export function createToolkit({ config, runSubagent, fetchImpl = globalThis.fetc
     },
     async find(args) {
       return find(root, args);
+    },
+    async create_zip(args) {
+      return createZipTool(root, config.generatedDir, args);
+    },
+    async list_generated_files() {
+      return listGeneratedFilesTool(config.generatedDir);
     },
     async web_search(args) {
       return webSearch(args.query, { count: args.count, config, fetchImpl });
@@ -487,10 +521,12 @@ export function createToolkit({ config, runSubagent, fetchImpl = globalThis.fetc
     async todo_read(args, ctx) {
       return todoRead(config, ctx.session);
     },
-    async spawn_subagent(args) {
+    async spawn_subagent(args, ctx) {
       if (!runSubagent) throw new Error('Subagents are not available in this context.');
-      return runSubagent(args);
+      return runSubagent(args, ctx?.onEvent || null);
     },
+    ...automationHandlers,
+    ...profileHandlers,
     async generate_image(args) {
       return generateImage(args, { config, fetchImpl });
     },
@@ -619,7 +655,7 @@ export function createToolkit({ config, runSubagent, fetchImpl = globalThis.fetc
     return defs;
   }
 
-  async function execute(name, args, { isSubagent = false, allowedTools = null, session = null } = {}) {
+  async function execute(name, args, { isSubagent = false, allowedTools = null, session = null, onEvent = null } = {}) {
     if (isSubagent && SUBAGENT_BLOCKED_TOOLS.has(name)) {
       return 'Error: subagents cannot use this tool.';
     }
@@ -629,7 +665,7 @@ export function createToolkit({ config, runSubagent, fetchImpl = globalThis.fetc
     const handler = handlers[name];
     if (!handler) return `Error: unknown tool "${name}".`;
     try {
-      const result = await handler(args || {}, { session, isSubagent, allowedTools });
+      const result = await handler(args || {}, { session, isSubagent, allowedTools, onEvent });
       return typeof result === 'string' ? result : JSON.stringify(result);
     } catch (err) {
       return `Error: ${err?.message || String(err)}`;

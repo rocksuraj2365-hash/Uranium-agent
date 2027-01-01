@@ -11,6 +11,13 @@ import { SessionStore } from './src/sessions.js';
 import { createAgent, PENDING } from './src/agent.js';
 import { createAuth, getClientIp, parseCookies } from './src/auth.js';
 import {
+  listGeneratedFiles,
+  resolveGeneratedFile,
+  deleteGeneratedFile,
+  SandboxError as FileSandboxError,
+} from './src/tools/files.js';
+import { AutomationStore, createScheduler, runAutomationNow, formatAutomation } from './src/automations.js';
+import {
   GoogleOAuthError,
   OAUTH_STATE_COOKIE,
   buildGoogleAuthUrl,
@@ -402,6 +409,148 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
 
       // API routes.
       if (pathname.startsWith('/api/')) {
+        const generatedDir = config.generatedDir || path.resolve(config.workspaceRoot, 'generated');
+        const automationsFile = config.automationsFile || path.resolve(config.workspaceRoot, 'data', 'automations.json');
+        const automationStore = new AutomationStore(automationsFile);
+
+        // ---- Generated files API ----
+        if (method === 'GET' && pathname === '/api/files') {
+          const files = listGeneratedFiles(generatedDir).map((f) => ({
+            ...f,
+            path: `generated/${f.name}`,
+            url: `/api/files/${encodeURIComponent(f.name)}`,
+          }));
+          return sendJson(res, 200, { files });
+        }
+
+        const fileMatch = pathname.match(/^\/api\/files\/(.+)$/);
+        if (fileMatch && (method === 'GET' || method === 'HEAD' || method === 'DELETE')) {
+          const name = fileMatch[1];
+          if (method === 'DELETE') {
+            try {
+              const result = deleteGeneratedFile(generatedDir, name);
+              return sendJson(res, 200, result);
+            } catch (err) {
+              if (err instanceof FileSandboxError) {
+                const missing = /does not exist/i.test(err.message);
+                return sendJson(res, missing ? 404 : 400, { error: err.message });
+              }
+              throw err;
+            }
+          }
+          let abs;
+          try {
+            abs = resolveGeneratedFile(generatedDir, name);
+          } catch (err) {
+            if (err instanceof FileSandboxError) {
+              const missing = /does not exist/i.test(err.message);
+              return sendJson(res, missing ? 404 : 400, { error: err.message });
+            }
+            throw err;
+          }
+          const stat = fs.statSync(abs);
+          const ext = path.extname(abs).toLowerCase();
+          const typeMap = {
+            ...MIME,
+            '.zip': 'application/zip',
+            '.pdf': 'application/pdf',
+            '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            '.md': 'text/markdown; charset=utf-8',
+            '.txt': 'text/plain; charset=utf-8',
+            '.wav': 'audio/wav',
+            '.mp3': 'audio/mpeg',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.webp': 'image/webp',
+          };
+          const safeHeaderName = path.basename(abs).replace(/["\\\r\n]/g, '_');
+          res.writeHead(200, {
+            'Content-Type': typeMap[ext] || 'application/octet-stream',
+            'Content-Length': stat.size,
+            'Content-Disposition': `attachment; filename="${safeHeaderName}"`,
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          if (method === 'HEAD') return res.end();
+          fs.createReadStream(abs).pipe(res);
+          return;
+        }
+
+        // ---- Automations API ----
+        if (method === 'GET' && pathname === '/api/automations') {
+          return sendJson(res, 200, { automations: automationStore.list().map(formatAutomation) });
+        }
+
+        if (method === 'POST' && pathname === '/api/automations') {
+          const body = await readJsonBody(req);
+          try {
+            const automation = automationStore.create({
+              name: body.name,
+              schedule: body.schedule,
+              prompt: body.prompt,
+              enabled: body.enabled !== false,
+            });
+            return sendJson(res, 201, { automation: formatAutomation(automation) });
+          } catch (err) {
+            return sendJson(res, 400, { error: err?.message || 'Invalid automation.' });
+          }
+        }
+
+        const automationMatch = pathname.match(/^\/api\/automations\/([^/]+)$/);
+        if (automationMatch) {
+          const id = automationMatch[1];
+          if (method === 'PATCH') {
+            const body = await readJsonBody(req);
+            try {
+              const updated = automationStore.update(id, {
+                name: body.name,
+                schedule: body.schedule,
+                prompt: body.prompt,
+                enabled: body.enabled,
+              });
+              if (!updated) return sendJson(res, 404, { error: 'Automation not found.' });
+              return sendJson(res, 200, { automation: formatAutomation(updated) });
+            } catch (err) {
+              return sendJson(res, 400, { error: err?.message || 'Invalid automation.' });
+            }
+          }
+          if (method === 'DELETE') {
+            const ok = automationStore.delete(id);
+            if (!ok) return sendJson(res, 404, { error: 'Automation not found.' });
+            return sendJson(res, 200, { ok: true });
+          }
+          if (method === 'GET') {
+            const item = automationStore.get(id);
+            if (!item) return sendJson(res, 404, { error: 'Automation not found.' });
+            return sendJson(res, 200, { automation: formatAutomation(item) });
+          }
+        }
+
+        const automationRunMatch = pathname.match(/^\/api\/automations\/([^/]+)\/run$/);
+        if (method === 'POST' && automationRunMatch) {
+          const id = automationRunMatch[1];
+          if (!automationStore.get(id)) return sendJson(res, 404, { error: 'Automation not found.' });
+          if (!agent) {
+            return sendJson(res, 503, {
+              error: config.providerError || 'AI provider is not configured. Add a key to .env and restart.',
+            });
+          }
+          const resRun = await runAutomationNow({
+            store: automationStore,
+            config,
+            runner: agent,
+            id,
+            logFile: config.automationLogFile || path.resolve(config.workspaceRoot, 'data', 'automation-runs.log'),
+          });
+          return sendJson(res, 200, {
+            automation: formatAutomation(resRun.automation),
+            status: resRun.status,
+            result: resRun.result ?? null,
+            error: resRun.error || null,
+          });
+        }
+
         if (!provider || !agent) {
           return sendJson(res, 503, {
             error: config.providerError || 'AI provider is not configured. Add a key to .env and restart.',
@@ -549,12 +698,27 @@ async function main() {
     }
     process.exit(1);
   });
+  let scheduler = null;
+  if (agent && config.automationsEnabled !== false) {
+    scheduler = createScheduler({ config, agent });
+    scheduler.start();
+  }
+  const shutdown = () => {
+    try {
+      scheduler?.stop();
+    } catch {
+      /* ignore */
+    }
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
   server.listen(config.port, config.host, () => {
     const shownHost = config.host === '0.0.0.0' ? 'localhost' : config.host;
     console.log(`Max AI running at http://${shownHost}:${config.port}`);
     if (provider) console.log(`Provider: ${provider.provider} / ${provider.model}`);
     console.log(`Workspace: ${config.workspaceRoot}`);
     console.log(`Approval guard: ${config.autoApprove ? 'OFF (AUTO_APPROVE=1)' : 'ON'}`);
+    if (scheduler) console.log(`Automations scheduler: ON (every ${Math.round(scheduler.intervalMs / 1000)}s)`);
   });
 }
 
