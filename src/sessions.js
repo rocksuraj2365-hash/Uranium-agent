@@ -44,6 +44,7 @@ export class SessionStore {
       messages: [],
       pending: null,
       todos: [],
+      autoApprove: false,
     };
     this.save(session);
     return session;
@@ -58,6 +59,7 @@ export class SessionStore {
       if (!data || typeof data !== 'object' || !Array.isArray(data.messages)) return null;
       data.pending = data.pending || null;
       if (!Array.isArray(data.todos)) data.todos = [];
+      data.autoApprove = Boolean(data.autoApprove);
       return data;
     } catch {
       return null;
@@ -90,6 +92,7 @@ export class SessionStore {
         updatedAt: session.updatedAt,
         messageCount: session.messages.length,
         pending: Boolean(session.pending),
+        autoApprove: Boolean(session.autoApprove),
       });
     }
     return items.sort(

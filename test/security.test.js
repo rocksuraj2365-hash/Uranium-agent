@@ -5,12 +5,15 @@ import path from 'node:path';
 import { makeTempDir, makeTestConfig, makeMockProvider, toolCall, textMessage } from './helpers.js';
 import {
   SCOPE_ERROR,
+  NON_AUTHORIZED_SCOPE_ERROR,
   assertInScope,
+  assertBasicScope,
   isTargetAllowed,
   getAllowedTargets,
   dnsLookup,
   headersCheck,
   portScan,
+  dirScan,
   inputProbe,
   SAFE_PAYLOADS,
   DIR_WORDLIST,
@@ -19,7 +22,7 @@ import {
 import { createToolkit, TOOL_NAMES } from '../src/tools/index.js';
 import { createAgent } from '../src/agent.js';
 import { SessionStore } from '../src/sessions.js';
-import { classifyBashCommand } from '../src/tools/bash.js';
+import { classifyBashCommand, checkBashTargetScope } from '../src/tools/bash.js';
 
 function newConfig(env = {}) {
   const root = makeTempDir('maxai-sec-');
@@ -85,7 +88,12 @@ test('dns_lookup uses mocked DNS, stays in scope and writes the audit log', asyn
   assert.match(out, /TXT: v=spf1 -all/);
   assert.match(out, /NS: ns1\.rozhost\.in, ns2\.rozhost\.in/);
 
-  await assert.rejects(() => dnsLookup({ target: 'evil.com' }, { config, dnsImpl: fakeDns }), /Out of scope/);
+  // Non-authorized public targets are allowed for basic recon tools.
+  const other = await dnsLookup({ target: 'https://example.com' }, { config, dnsImpl: fakeDns });
+  assert.match(other, /DNS lookup: example\.com/);
+  // Private/localhost targets stay blocked even for basic tools.
+  await assert.rejects(() => dnsLookup({ target: '127.0.0.1' }, { config, dnsImpl: fakeDns }), /Out of scope/);
+  await assert.rejects(() => dnsLookup({ target: 'localhost' }, { config, dnsImpl: fakeDns }), /Out of scope/);
 
   const logFile = path.join(root, 'data', 'security-audit.log');
   assert.ok(fs.existsSync(logFile));
@@ -120,7 +128,10 @@ test('headers_check reports response headers and missing security headers with m
   assert.ok(!/strict-transport-security/.test(out.split('missing security headers:')[1]));
   const log = fs.readFileSync(path.join(root, 'data', 'security-audit.log'), 'utf8');
   assert.match(log, /"tool":"headers_check"/);
-  await assert.rejects(() => headersCheck({ target: 'https://evil.example' }, { config, fetchImpl: fakeFetch }), /Out of scope/);
+  const other = await headersCheck({ target: 'https://example.com' }, { config, fetchImpl: fakeFetch });
+  assert.match(other, /HTTP headers: 200/);
+  await assert.rejects(() => headersCheck({ target: 'http://127.0.0.1:3000' }, { config, fetchImpl: fakeFetch }), /Out of scope/);
+  await assert.rejects(() => headersCheck({ target: 'http://169.254.169.254/latest' }, { config, fetchImpl: fakeFetch }), /Out of scope/);
 });
 
 test('port_scan uses limited concurrency, max 50 ports, 2s default timeout and scope lock', async () => {
@@ -143,8 +154,13 @@ test('port_scan uses limited concurrency, max 50 ports, 2s default timeout and s
   assert.ok(maxActive <= 8);
 
   await assert.rejects(() => portScan({ target: 'rozhost.in', ports: Array.from({ length: 51 }, (_, i) => i + 1) }, { config, probeImpl: probe }), /at most 50/);
-  await assert.rejects(() => portScan({ target: 'evil.com', ports: [80] }, { config, probeImpl: probe }), /Out of scope/);
+  // Non-authorized public host is allowed for basic port scanning.
+  const other = await portScan({ target: 'example.com', ports: [80, 443], timeout: 1000 }, { config, probeImpl: probe });
+  assert.match(other, /Port scan: example\.com/);
+  // Private/localhost always blocked.
   await assert.rejects(() => portScan({ target: '127.0.0.1', ports: [80] }, { config, probeImpl: probe }), /Out of scope/);
+  await assert.rejects(() => portScan({ target: '10.0.0.5', ports: [80] }, { config, probeImpl: probe }), /Out of scope/);
+  await assert.rejects(() => portScan({ target: 'localhost', ports: [80] }, { config, probeImpl: probe }), /Out of scope/);
   const log = fs.readFileSync(path.join(root, 'data', 'security-audit.log'), 'utf8');
   assert.match(log, /"tool":"port_scan".*open=80,443/);
 });
@@ -191,7 +207,11 @@ test('input_probe payloads are non-destructive and probe returns evidence only',
   assert.ok(postRequests.every((r) => r.method === 'POST' && r.type === 'application/x-www-form-urlencoded' && r.body.includes('user=')));
   assert.ok(postRequests.every((r) => r.url.includes('next=home')));
 
-  await assert.rejects(() => inputProbe({ url: 'https://evil.com/?q=1', parameter: 'q' }, { config, fetchImpl: fakeFetch }), /Out of scope/);
+  await assert.rejects(
+    () => inputProbe({ url: 'https://example.com/?q=1', parameter: 'q' }, { config, fetchImpl: fakeFetch }),
+    (err) => err.message === NON_AUTHORIZED_SCOPE_ERROR
+  );
+  await assert.rejects(() => inputProbe({ url: 'http://127.0.0.1/?q=1', parameter: 'q' }, { config, fetchImpl: fakeFetch }), /Out of scope/);
   await assert.rejects(() => inputProbe({ url: 'https://rozhost.in/?q=1', parameter: '' }, { config, fetchImpl: fakeFetch }), /parameter is required/);
   const log = fs.readFileSync(path.join(root, 'data', 'security-audit.log'), 'utf8');
   assert.match(log, /"tool":"input_probe".*findings=/);
@@ -218,6 +238,83 @@ test('input_probe approval flow emits SSE tool_start/tool_end and works with AUT
   assert.ok(resumed.some((e) => e.type === 'tool_start' && e.name === 'input_probe'));
   assert.ok(resumed.some((e) => e.type === 'tool_end' && e.name === 'input_probe' && e.ok === true));
   assert.ok(fs.existsSync(path.join(root, 'data', 'security-audit.log')));
+});
+
+test('scoped policy: non-authorized public targets allow only basic tools; active tools refused; private IPs blocked', async () => {
+  const { config } = newConfig();
+  const fakeFetch = async () => new Response('ok', { status: 200 });
+  // Basic scope accepts any public host but always rejects private/localhost.
+  assert.equal(assertBasicScope('https://example.com').hostname, 'example.com');
+  assert.equal(assertBasicScope('rozhost.in').hostname, 'rozhost.in');
+  for (const bad of ['127.0.0.1', 'localhost', 'http://localhost:3000', '10.0.0.1', '192.168.1.5', '169.254.169.254', '::1']) {
+    assert.throws(() => assertBasicScope(bad), /Out of scope/);
+  }
+
+  // Non-authorized basic tools work (mocked), dir_scan and input_probe are refused with the policy message.
+  const dnsOut = await dnsLookup(
+    { target: 'example.com', type: 'A' },
+    { config, dnsImpl: { resolve4: async () => ['93.184.216.34'] } }
+  );
+  assert.match(dnsOut, /DNS lookup: example\.com/);
+  const headOut = await headersCheck({ target: 'https://example.com' }, { config, fetchImpl: fakeFetch });
+  assert.match(headOut, /HTTP headers: 200/);
+  const fpOut = await toolkitFingerprint(config, fakeFetch);
+  assert.match(fpOut, /Web fingerprint: https:\/\/example\.com\//);
+
+  await assert.rejects(
+    () => dirScan({ target: 'https://example.com' }, { config, fetchImpl: fakeFetch }),
+    (err) => err.message === NON_AUTHORIZED_SCOPE_ERROR
+  );
+  await assert.rejects(
+    () => inputProbe({ url: 'https://example.com/?q=1', parameter: 'q' }, { config, fetchImpl: fakeFetch }),
+    (err) => err.message === NON_AUTHORIZED_SCOPE_ERROR
+  );
+
+  // Authorized targets still get the full toolkit.
+  const authorizedProbe = await inputProbe({ url: 'https://rozhost.in/?q=1', parameter: 'q' }, { config, fetchImpl: fakeFetch });
+  assert.match(authorizedProbe, /Input probe/);
+  const authorizedDir = await dirScan({ target: 'https://rozhost.in' }, { config, fetchImpl: fakeFetch, delayMs: 0 });
+  assert.match(authorizedDir, /Directory scan: https:\/\/rozhost\.in/);
+
+  // Private targets are refused for active tools too.
+  await assert.rejects(() => dirScan({ target: 'http://127.0.0.1' }, { config, fetchImpl: fakeFetch }), /Out of scope/);
+});
+
+async function toolkitFingerprint(config, fetchImpl) {
+  const { webFingerprint } = await import('../src/tools/security.js');
+  return webFingerprint({ target: 'https://example.com' }, { config, fetchImpl });
+}
+
+test('bash risk guard refuses offensive CLIs on non-authorized targets but allows authorized scope', async () => {
+  const { config } = newConfig();
+  const env = { SECURITY_ALLOWED_TARGETS: 'rozhost.in,*.rozhost.in' };
+  for (const cmd of [
+    'sqlmap -u https://example.com/?id=1 --batch',
+    'nikto -h example.com',
+    'ffuf -u https://example.com/FUZZ',
+    'gobuster dir -u https://example.com -w words.txt',
+    'nmap -sV example.com',
+    'nmap -sV 127.0.0.1',
+  ]) {
+    const scope = checkBashTargetScope(cmd, env);
+    assert.equal(scope.blocked, true, `${cmd} should be blocked out of scope`);
+    assert.match(scope.error, /Only basic recon\/port scan allowed on non-authorized targets/);
+    const risk = classifyBashCommand(cmd, env);
+    assert.equal(risk.blocked, true, `${cmd} should be blocked by classifyBashCommand`);
+    assert.equal(risk.risky, true);
+  }
+  // Authorized targets are not blocked (still risky + approval required).
+  const allowed = classifyBashCommand('sqlmap -u https://sub.rozhost.in/?id=1', env);
+  assert.ok(!allowed.blocked);
+  assert.equal(allowed.risky, true);
+  assert.equal(checkBashTargetScope('nmap -sV rozhost.in', env).allowed, true);
+
+  // Toolkit execute refuses out-of-scope bash security CLI even if called directly.
+  const toolkit = createToolkit({ config });
+  const refused = await toolkit.execute('bash', { command: 'sqlmap -u https://example.com/?id=1' });
+  assert.match(refused, /^Error:.*Only basic recon\/port scan allowed on non-authorized targets/);
+  const approval = toolkit.approvalFor('bash', { command: 'nikto -h example.com' });
+  assert.equal(approval.blocked, true);
 });
 
 test('Dockerfile has required pentest packages, no USER line, and .dockerignore excludes runtime files', () => {

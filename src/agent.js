@@ -294,7 +294,16 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
         });
       } else {
         const approval = toolkit.approvalFor(name, parsed.value);
-        if (approval && !config.autoApprove) {
+        if (approval && approval.blocked) {
+          await emitEvent(onEvent, { type: 'tool_start', name, args: previewToolArgs(parsed.value) });
+          result = `Error: ${approval.description}`;
+          await emitEvent(onEvent, {
+            type: 'tool_end',
+            name,
+            ok: false,
+            summary: summarizeToolResult(result),
+          });
+        } else if (approval && !config.autoApprove && !session.autoApprove) {
           if (isSubagent) {
             await emitEvent(onEvent, { type: 'tool_start', name, args: previewToolArgs(parsed.value) });
             result = name === 'bash'
@@ -450,7 +459,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
   }
 
   /** Continue a paused session after the user approves or denies the pending tool call. */
-  async function resume(sessionId, { approvalId, approved, onDelta = null, signal = null, onEvent = null } = {}) {
+  async function resume(sessionId, { approvalId, approved, approveAll = false, onDelta = null, signal = null, onEvent = null } = {}) {
     if (!store) throw new Error('Agent has no session store.');
     if (activeSessions.has(sessionId)) {
       throw Object.assign(new Error('This session is already running. Wait for the current action to finish.'), { statusCode: 409 });
@@ -465,9 +474,16 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
     activeSessions.add(sessionId);
     try {
       // Clear pending and persist BEFORE running the tool so a crash/retry cannot execute it twice.
+      if (approved && approveAll) session.autoApprove = true;
       session.pending = null;
       save(session);
-      await emitEvent(onEvent, { type: 'approval_resolved', id: pending.id, toolCallId: pending.toolCallId, approved: Boolean(approved) });
+      await emitEvent(onEvent, {
+        type: 'approval_resolved',
+        id: pending.id,
+        toolCallId: pending.toolCallId,
+        approved: Boolean(approved),
+        autoApprove: Boolean(session.autoApprove),
+      });
       await emitEvent(onEvent, {
         type: 'status',
         message: approved ? 'Approval mil gaya — tool chala raha hoon...' : 'Action deny kiya gaya...',

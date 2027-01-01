@@ -1,5 +1,5 @@
 // Tool registry: OpenAI function-calling schemas + local executors.
-import { classifyBashCommand, runBash } from './bash.js';
+import { classifyBashCommand, checkBashTargetScope, runBash } from './bash.js';
 import { readFile, writeFile, editFile, deleteFile, listDir, grep, find } from './fs-tools.js';
 import { createZipTool, listGeneratedFilesTool } from './files.js';
 import { AUTOMATION_TOOL_DEFINITIONS, createAutomationHandlers } from './automations.js';
@@ -39,7 +39,7 @@ const fn = (name, description, properties = {}, required = []) => ({
 export const TOOL_DEFINITIONS = [
   fn(
     'bash',
-    'Run a shell command inside the workspace. Returns exit code, stdout and stderr. Commands that write/delete or are otherwise risky need user approval. Security CLIs (nmap, sqlmap, nikto, whatweb, gobuster, ffuf) are installed in the Docker deployment and available on PATH (/usr/bin); only run them against targets in SECURITY_ALLOWED_TARGETS.',
+    'Run a shell command inside the workspace. Returns exit code, stdout and stderr. Commands that write/delete or are otherwise risky need user approval. Security CLIs (nmap, sqlmap, nikto, whatweb, gobuster, ffuf) are installed in the Docker deployment and available on PATH (/usr/bin); only run them against targets in SECURITY_ALLOWED_TARGETS — out-of-scope targets are refused.',
     {
       command: { type: 'string', description: 'Shell command to execute.' },
       cwd: { type: 'string', description: 'Working directory relative to workspace root (default ".").' },
@@ -399,7 +399,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'dns_lookup',
-    'Authorized, scope-locked DNS recon: A/AAAA/MX/TXT/NS records for a target in SECURITY_ALLOWED_TARGETS (default rozhost.in,*.rozhost.in).',
+    'Basic DNS recon: A/AAAA/MX/TXT/NS records for any public target (private/localhost blocked). Full active testing is limited to SECURITY_ALLOWED_TARGETS (default rozhost.in,*.rozhost.in).',
     {
       target: { type: 'string', description: 'In-scope domain or URL, e.g. "rozhost.in".' },
       type: { type: 'string', description: 'Optional single record type: A, AAAA, MX, TXT or NS.' },
@@ -409,7 +409,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'whois_lookup',
-    'Authorized, scope-locked WHOIS/RDAP lookup for an in-scope domain.',
+    'Basic WHOIS/RDAP lookup for any public domain (private/localhost blocked).',
     {
       target: { type: 'string', description: 'In-scope domain, e.g. "rozhost.in".' },
     },
@@ -417,7 +417,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'tls_info',
-    'Authorized, scope-locked TLS certificate inspection: subject, issuer, validity, SANs and supported TLS versions.',
+    'Basic TLS certificate inspection for any public target (private/localhost blocked): subject, issuer, validity, SANs and supported TLS versions.',
     {
       target: { type: 'string', description: 'In-scope domain or URL.' },
       port: { type: 'integer', description: 'TLS port (default 443).' },
@@ -426,7 +426,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'headers_check',
-    'Authorized, scope-locked HTTP response header check with missing security headers (HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy).',
+    'Basic HTTP response header check for any public target (private/localhost blocked) with missing security headers (HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy).',
     {
       target: { type: 'string', description: 'In-scope URL or domain.' },
     },
@@ -434,7 +434,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'port_scan',
-    'Authorized, scope-locked TCP port scan of common ports (max 50 ports, limited concurrency, 2s timeout). Requires approval unless AUTO_APPROVE=1.',
+    'Basic TCP port scan of common ports for any public target (private/localhost blocked; max 50 ports, limited concurrency, 2s timeout). Requires approval unless auto-approved.',
     {
       target: { type: 'string', description: 'In-scope host/domain.' },
       ports: { type: 'array', items: { type: 'integer' }, description: 'Optional ports to scan (max 50). Default common ports.' },
@@ -444,7 +444,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'web_fingerprint',
-    'Authorized, scope-locked web fingerprinting: page title, server, tech hints, robots.txt and sitemap.xml.',
+    'Basic web fingerprinting for any public target (private/localhost blocked): page title, server, tech hints, robots.txt and sitemap.xml.',
     {
       target: { type: 'string', description: 'In-scope URL or domain.' },
     },
@@ -452,7 +452,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'dir_scan',
-    'Authorized, scope-locked directory/path discovery using a small built-in wordlist (~50 paths), rate-limited. Requires approval unless AUTO_APPROVE=1.',
+    'AUTHORIZED-ONLY directory/path discovery (SECURITY_ALLOWED_TARGETS) using a small built-in wordlist (~50 paths), rate-limited. Refused on non-authorized targets. Requires approval unless auto-approved.',
     {
       target: { type: 'string', description: 'In-scope URL or domain.' },
       concurrency: { type: 'integer', description: 'Optional concurrency 1-4 (default 2).' },
@@ -461,7 +461,7 @@ export const TOOL_DEFINITIONS = [
   ),
   fn(
     'input_probe',
-    'Authorized, scope-locked non-destructive SQLi/XSS detection on one URL parameter (GET or POST), using a safe detection-only payload set. Returns evidence, never exploits. Requires approval unless AUTO_APPROVE=1.',
+    'AUTHORIZED-ONLY non-destructive SQLi/XSS detection (SECURITY_ALLOWED_TARGETS) on one URL parameter (GET or POST), using a safe detection-only payload set. Refused on non-authorized targets. Returns evidence, never exploits. Requires approval unless auto-approved.',
     {
       url: { type: 'string', description: 'In-scope URL to test.' },
       parameter: { type: 'string', description: 'Query/form parameter name to probe.' },
@@ -638,7 +638,17 @@ export function createToolkit({ config, runSubagent, runAutomationNow, fetchImpl
   function approvalFor(name, args) {
     if (name === 'bash') {
       const command = String(args?.command || '');
-      const { risky, reasons } = classifyBashCommand(command);
+      const env = config.env || process.env;
+      const scope = checkBashTargetScope(command, env);
+      if (scope.blocked) {
+        return {
+          risk: 'high',
+          blocked: true,
+          reasons: [scope.error],
+          description: scope.error,
+        };
+      }
+      const { risky, reasons } = classifyBashCommand(command, env);
       if (!risky) return null;
       return {
         risk: 'high',
@@ -712,6 +722,10 @@ export function createToolkit({ config, runSubagent, runAutomationNow, fetchImpl
     }
     const handler = handlers[name];
     if (!handler) return `Error: unknown tool "${name}".`;
+    if (name === 'bash') {
+      const scope = checkBashTargetScope(args?.command || '', config.env || process.env);
+      if (scope.blocked) return `Error: ${scope.error}`;
+    }
     try {
       const result = await handler(args || {}, { session, isSubagent, allowedTools, onEvent });
       return typeof result === 'string' ? result : JSON.stringify(result);

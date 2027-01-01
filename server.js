@@ -222,6 +222,7 @@ function resultPayload(result) {
     approval: result.approval ?? null,
     messages: session?.messages ?? [],
     title: session?.title ?? null,
+    autoApprove: Boolean(session?.autoApprove),
   };
 }
 
@@ -579,6 +580,17 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
           return sendJson(res, 201, { session });
         }
 
+        const autoApproveMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/auto-approve$/);
+        if (method === 'POST' && autoApproveMatch) {
+          const id = autoApproveMatch[1];
+          const session = store.get(id);
+          if (!session) return sendJson(res, 404, { error: 'Session not found.' });
+          const body = await readJsonBody(req);
+          session.autoApprove = Boolean(body.enabled);
+          store.save(session);
+          return sendJson(res, 200, { ok: true, sessionId: session.id, autoApprove: session.autoApprove });
+        }
+
         const sessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
         if (sessionMatch) {
           const id = sessionMatch[1];
@@ -637,12 +649,14 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
           if (approvalId && approvalId !== session.pending.id) {
             return sendJson(res, 409, { error: 'Approval id does not match — it may already be handled.' });
           }
+          const approveAll = Boolean(body.approveAll);
           if (wantsEventStream(req, body)) {
             const sse = startEventStream(res);
             try {
               const result = await agent.resume(sessionId, {
                 approvalId: session.pending.id,
                 approved: Boolean(body.approved),
+                approveAll,
                 onEvent: (event) => sse.send(event),
               });
               sse.send({ type: 'done', ...resultPayload(result) });
@@ -658,6 +672,7 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
           const result = await agent.resume(sessionId, {
             approvalId: session.pending.id,
             approved: Boolean(body.approved),
+            approveAll,
           });
           return sendJson(res, 200, resultPayload(result));
         }

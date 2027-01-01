@@ -1,6 +1,7 @@
 // bash tool: sandboxed cwd, timeout, output cap, and risky-command detection for approval.
 import { spawn } from 'node:child_process';
 import { resolveSafePath } from './sandbox.js';
+import { isTargetAllowed, NON_AUTHORIZED_SCOPE_ERROR } from './security.js';
 
 const RISKY_RULES = [
   { re: /(^|[;&|]\s*)rm\s/, why: 'deletes files' },
@@ -25,6 +26,67 @@ const RISKY_RULES = [
 ];
 
 const WRITE_REDIRECT = /(^|[^<>&])>>?/;
+const OFFENSIVE_CLI_RE = /\b(nmap|sqlmap|nikto|whatweb|gobuster|ffuf|wpscan|masscan|hydra|dirb|wfuzz)\b/i;
+const FILE_LIKE_EXT = /\.(txt|json|xml|html?|php|js|mjs|cjs|ts|md|log|csv|ya?ml|conf|ini|sh|bash|py|rb|pl|go|rs|java|sql|db|list|lst|out|tmp|bak|zip|tar|gz|png|jpe?g|gif|pdf)$/i;
+
+/** Best-effort extraction of hosts/URLs from a shell command string. */
+export function extractCommandTargets(command) {
+  const cmd = String(command || '');
+  const found = new Set();
+  const urlRe = /https?:\/\/[^\s'"`<>]+/gi;
+  for (const m of cmd.matchAll(urlRe)) {
+    try {
+      const u = new URL(m[0].replace(/[),;]+$/, ''));
+      if (u.hostname) found.add(u.hostname.toLowerCase());
+    } catch {
+      /* ignore malformed URL */
+    }
+  }
+  const stripped = cmd.replace(urlRe, ' ');
+  for (let token of stripped.split(/\s+/)) {
+    token = token.replace(/^['"`(]+|['"`),;]+$/g, '');
+    if (!token || token.startsWith('-')) continue;
+    token = token.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    token = token.split('/')[0].split('?')[0].split('#')[0];
+    if (token.includes('@')) token = token.split('@').pop();
+    token = token.replace(/:\d+$/, '');
+    if (!token) continue;
+    const isIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(token);
+    const isDomain = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(token);
+    if (!isIpv4 && !isDomain) continue;
+    if (FILE_LIKE_EXT.test(token)) continue;
+    found.add(token.toLowerCase());
+  }
+  return [...found];
+}
+
+/**
+ * Scoped security policy for security CLIs run through bash:
+ * offensive tools are refused unless every detected target is in SECURITY_ALLOWED_TARGETS.
+ */
+export function checkBashTargetScope(command, env = process.env) {
+  const cmd = String(command || '');
+  if (!OFFENSIVE_CLI_RE.test(cmd)) return { allowed: true, blocked: false, targets: [] };
+  const targets = extractCommandTargets(cmd);
+  if (targets.length === 0) {
+    return {
+      allowed: false,
+      blocked: true,
+      targets,
+      error: `Refused: ${NON_AUTHORIZED_SCOPE_ERROR} (no authorized target detected in command)`,
+    };
+  }
+  const outOfScope = targets.filter((t) => !isTargetAllowed(t, env));
+  if (outOfScope.length > 0) {
+    return {
+      allowed: false,
+      blocked: true,
+      targets,
+      error: `Refused: ${NON_AUTHORIZED_SCOPE_ERROR} (blocked target: ${outOfScope.join(', ')})`,
+    };
+  }
+  return { allowed: true, blocked: false, targets };
+}
 
 /** Remove harmless redirects so `2>&1` / `>/dev/null` are not treated as writes. */
 function normalizeForRedirectCheck(command) {
@@ -38,7 +100,7 @@ function normalizeForRedirectCheck(command) {
  * Returns { risky: boolean, reasons: string[] } for a shell command.
  * Risky commands require explicit approval unless AUTO_APPROVE=1.
  */
-export function classifyBashCommand(command) {
+export function classifyBashCommand(command, env = process.env) {
   const cmd = String(command || '');
   const reasons = [];
   for (const rule of RISKY_RULES) {
@@ -46,11 +108,17 @@ export function classifyBashCommand(command) {
   }
   const normalized = normalizeForRedirectCheck(cmd);
   if (WRITE_REDIRECT.test(normalized)) reasons.push('redirects output into a file');
-  return { risky: reasons.length > 0, reasons: [...new Set(reasons)] };
+  const scope = checkBashTargetScope(cmd, env);
+  if (scope.blocked) reasons.push(scope.error);
+  return {
+    risky: reasons.length > 0,
+    reasons: [...new Set(reasons)],
+    ...(scope.blocked ? { blocked: true, scopeError: scope.error } : {}),
+  };
 }
 
-export function isRiskyCommand(command) {
-  return classifyBashCommand(command).risky;
+export function isRiskyCommand(command, env = process.env) {
+  return classifyBashCommand(command, env).risky;
 }
 
 function stripSecrets(env) {

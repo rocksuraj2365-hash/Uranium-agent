@@ -25,6 +25,7 @@
     srStatus: $('srStatus'),
     filesBtn: $('filesBtn'),
     autoBtn: $('autoBtn'),
+    autoApproveChip: $('autoApproveChip'),
     webBtn: $('webBtn'),
     webPanel: $('webPanel'),
     webClose: $('webClose'),
@@ -49,6 +50,7 @@
     sessions: [],
     messages: [],
     pendingApproval: null,
+    autoApprove: false,
     busy: false,
     token: localStorage.getItem('uranium_token') || '',
     error: null,
@@ -736,11 +738,13 @@
       setSrStatus(state.live.status);
       syncLive();
     } else if (ev.type === 'approval_resolved') {
+      if (typeof ev.autoApprove === 'boolean') state.autoApprove = ev.autoApprove;
       if (state.pendingApproval && (!ev.id || state.pendingApproval.id === ev.id)) {
         state.pendingApproval = null;
         renderApproval();
         updateComposerState();
       }
+      renderAutoApproveChip();
     } else if (ev.type === 'approval_required') {
       state.live.status = 'Aapke approval ka intezaar hai...';
       if (ev.approval) state.pendingApproval = ev.approval;
@@ -854,15 +858,46 @@
     approveBtn.disabled = state.busy;
     approveBtn.addEventListener('click', () => decide(true));
 
+    const approveAllBtn = document.createElement('button');
+    approveAllBtn.className = 'btn btn-approve-all';
+    approveAllBtn.textContent = '✓✓ Approve All';
+    approveAllBtn.title = 'Approve this action and auto-approve the rest of this session';
+    approveAllBtn.disabled = state.busy;
+    approveAllBtn.addEventListener('click', () => decide(true, true));
+
     const denyBtn = document.createElement('button');
     denyBtn.className = 'btn btn-deny';
     denyBtn.textContent = '✕ Deny';
     denyBtn.disabled = state.busy;
     denyBtn.addEventListener('click', () => decide(false));
 
-    actions.append(approveBtn, denyBtn);
+    actions.append(approveBtn, approveAllBtn, denyBtn);
     card.appendChild(actions);
     els.approvalDock.appendChild(card);
+  }
+
+  function renderAutoApproveChip() {
+    if (!els.autoApproveChip) return;
+    els.autoApproveChip.classList.toggle('hidden', !state.autoApprove);
+    els.autoApproveChip.textContent = 'Auto-approve ON ✕';
+  }
+
+  async function disableAutoApprove() {
+    if (!state.sessionId) {
+      state.autoApprove = false;
+      renderAutoApproveChip();
+      return;
+    }
+    try {
+      const data = await api(`/api/sessions/${encodeURIComponent(state.sessionId)}/auto-approve`, {
+        method: 'POST',
+        body: JSON.stringify({ enabled: false }),
+      });
+      state.autoApprove = Boolean(data.autoApprove);
+      renderAutoApproveChip();
+    } catch (err) {
+      showError(err.message);
+    }
   }
 
   function updateComposerState() {
@@ -880,6 +915,7 @@
     renderMessages();
     renderApproval();
     updateComposerState();
+    renderAutoApproveChip();
     els.chatTitle.textContent = currentTitle();
   }
 
@@ -902,6 +938,7 @@
     state.sessionId = null;
     state.messages = [];
     state.pendingApproval = null;
+    state.autoApprove = false;
     state.error = null;
     state.busy = false;
     state.live = null;
@@ -916,6 +953,7 @@
       const s = data.session;
       state.sessionId = s.id;
       state.messages = s.messages || [];
+      state.autoApprove = Boolean(s.autoApprove);
       state.pendingApproval = s.pending
         ? {
             id: s.pending.id,
@@ -939,6 +977,7 @@
   function applyResult(data) {
     if (data.sessionId) state.sessionId = data.sessionId;
     if (Array.isArray(data.messages)) state.messages = data.messages;
+    if (typeof data.autoApprove === 'boolean') state.autoApprove = data.autoApprove;
     state.pendingApproval = data.approval || null;
     state.error = null;
     state.busy = false;
@@ -1003,15 +1042,20 @@
     }
   }
 
-  async function decide(approved) {
+  async function decide(approved, approveAll = false) {
     const a = state.pendingApproval;
     if (!a || state.busy) return;
     state.busy = true;
     state.error = null;
+    if (approved && approveAll) state.autoApprove = true;
     // Hide the approval card immediately so it never stays stuck after Approve/Deny.
     state.pendingApproval = null;
     state.live = {
-      status: approved ? 'Approval de diya — tool chala raha hoon...' : 'Action deny kar diya...',
+      status: approved
+        ? approveAll
+          ? 'Approve All — is session me auto-approve ON hai...'
+          : 'Approval de diya — tool chala raha hoon...'
+        : 'Action deny kar diya...',
       tools: [],
     };
     renderApproval();
@@ -1022,7 +1066,7 @@
     try {
       const data = await streamChat(
         '/api/approve',
-        { sessionId: state.sessionId, approvalId: a.id, approved },
+        { sessionId: state.sessionId, approvalId: a.id, approved, approveAll: Boolean(approved && approveAll) },
         handleStreamEvent
       );
       state.live = null;
@@ -1097,6 +1141,9 @@
     newChat();
     closeSidebar();
   });
+  if (els.autoApproveChip) {
+    els.autoApproveChip.addEventListener('click', disableAutoApprove);
+  }
   els.menuBtn.addEventListener('click', openSidebar);
   els.overlay.addEventListener('click', closeSidebar);
   if (els.logoutBtn) {

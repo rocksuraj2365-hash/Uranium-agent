@@ -17,10 +17,10 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 - **Automations / scheduling** — persistent scheduled prompts (`data/automations.json`), cron 5-field ya `every N minutes`. In-process scheduler (server ke saath, every 30s) due automations ko `agent.run` se chalata hai aur JSONL log `data/automation-runs.log` me likhta hai. Tools + HTTP API + UI Automations panel.
 - **Memory wiki** — `memory/profile.md`, `memory/preferences.md`, `memory/topics/<name>.md` + legacy `memory/*.md`.
 - **Skills** — `./skills/<name>/SKILL.md` playbooks (`list_skills`, `load_skill`); 3 example skills shipped: `pdf-report`, `code-review`, `research-brief`.
-- **Approval guard** — risky bash commands, GitHub writes aur non-GET `http_request` pause hokar user se permission maangte hain. `AUTO_APPROVE=1` se bypass (not recommended). Har tool call SSE par `tool_start` / `tool_end` events deta hai.
+- **Approval guard** — risky bash commands, GitHub writes aur non-GET `http_request` pause hokar user se permission maangte hain. Approval card me **Approve All** button hai jo pending action approve karta hai aur us session ke baaki risky tools ke liye auto-approve ON kar deta hai (UI chip se off kar sakte ho; naya session default OFF). `AUTO_APPROVE=1` globally bypass karta hai (not recommended). Har tool call SSE par `tool_start` / `tool_end` events deta hai.
 - **Workspace sandbox** — har file tool sirf `WORKSPACE_ROOT` ke andar kaam karta hai. `../`, absolute paths aur symlink escapes block hote hain. Network tools localhost/private IPs block karte hain (SSRF guard).
 - **Subagents** — `spawn_subagent` ek ya parallel me up to 4 child agents chala sakta hai, optional restricted tool allowlist ya named reusable profile ke saath. Results me generated file paths bhi aate hain aur child tool events SSE me forward hote hain. Profiles `data/agents.json` me save hote hain (`create_subagent_profile`, `list_subagent_profiles`, `run_subagent_profile`). Child risky tools use nahi kar sakta aur nested subagents nahi bana sakta.
-- **Sessions** — `./data/sessions/<id>.json` me persist hote hain, pending approval aur todo list bhi — server restart ke baad bhi resume hota hai.
+- **Sessions** — `./data/sessions/<id>.json` me persist hote hain, pending approval, todo list aur per-session `autoApprove` flag bhi — server restart ke baad bhi resume hota hai.
 - **Web UI** — dark, responsive, mobile-friendly chat page: session list, tool-call cards, approval buttons, aur live animated progress SSE ke through.
 - **CLI** — one-shot `node cli.js "prompt"` ya interactive mode.
 - **Tests** — `npm test` (mock provider, koi API key nahi chahiye).
@@ -125,23 +125,27 @@ GROK_MODEL=grok-4
 | `update_automation` | Automation enable/disable ya edit karo | ❌ |
 | `delete_automation` | Automation delete karo | ❌ |
 | `run_automation_now` | Automation ko turant chalao aur result lo | ❌ |
-| `dns_lookup` | Scope-locked A/AAAA/MX/TXT/NS lookup | ❌ |
-| `whois_lookup` | Scope-locked WHOIS (CLI ya RDAP fallback) | ❌ |
-| `tls_info` | Scope-locked TLS cert subject/issuer/validity/SANs + TLS versions | ❌ |
-| `headers_check` | Scope-locked HTTP response headers + missing security headers | ❌ |
-| `port_scan` | Scope-locked common-port TCP scan (max 50 ports, 2s timeout) | ✅ |
-| `web_fingerprint` | Scope-locked title/server/tech hints + robots.txt/sitemap.xml | ❌ |
-| `dir_scan` | Scope-locked ~50-path wordlist scan, rate-limited | ✅ |
-| `input_probe` | Scope-locked non-destructive SQLi/XSS detection (GET/POST, safe payloads) | ✅ |
+| `dns_lookup` | Basic DNS recon A/AAAA/MX/TXT/NS (any public host) | ❌ |
+| `whois_lookup` | Basic WHOIS (CLI ya RDAP fallback; any public host) | ❌ |
+| `tls_info` | Basic TLS cert subject/issuer/validity/SANs + TLS versions (any public host) | ❌ |
+| `headers_check` | Basic HTTP response headers + missing security headers (any public host) | ❌ |
+| `port_scan` | Basic common-port TCP scan (any public host; max 50 ports, 2s timeout) | ✅ |
+| `web_fingerprint` | Basic title/server/tech hints + robots.txt/sitemap.xml (any public host) | ❌ |
+| `dir_scan` | **Authorized-only** ~50-path wordlist scan, rate-limited | ✅ |
+| `input_probe` | **Authorized-only** non-destructive SQLi/XSS detection (GET/POST, safe payloads) | ✅ |
 
-### 🔐 Authorized security toolkit
+### 🔐 Scoped security policy
 
-Max AI ke paas authorized, **scope-locked** security/recon tools hain. Har call `SECURITY_ALLOWED_TARGETS` (default `rozhost.in,*.rozhost.in`) ke against check hota hai, localhost/private IPs SSRF guard se reject hote hain, aur galat target par hard error milta hai: `Out of scope — only authorized targets allowed`.
+Max AI ek ethical security-testing assistant hai. `SECURITY_ALLOWED_TARGETS` (default `rozhost.in,*.rozhost.in`) **authorized scope** hai jahan full toolkit (active testing included) allowed hai.
 
+- **Authorized scope (`SECURITY_ALLOWED_TARGETS`)**: saare 8 security tools + security CLIs allowed (non-destructive, approval ke saath).
+- **Koi bhi doosra public target**: sirf basic recon/port scan allowed — `dns_lookup`, `whois_lookup`, `tls_info`, `headers_check`, `web_fingerprint`, `port_scan`. `dir_scan` aur `input_probe` clear error ke saath refuse hote hain: `Only basic recon/port scan allowed on non-authorized targets; exploitation/active testing requires authorized scope (SECURITY_ALLOWED_TARGETS)`.
+- **Private IP / localhost / link-local**: har tool aur bash guard ke liye hamesha blocked (`Out of scope — only authorized targets allowed`).
+- **Bash risk guard**: `sqlmap`, `nikto`, `nmap`, `whatweb`, `gobuster`, `ffuf` jaise security CLIs non-authorized target par refuse hote hain (command string se URL/host extract karke check hota hai), aur authorized target par bhi approval maangte hain.
 - Har security tool call `data/security-audit.log` me ek JSON line append karta hai (`timestamp`, `tool`, `target`, `summary`).
-- `port_scan`, `dir_scan` aur `input_probe` approval maangte hain (jab tak `AUTO_APPROVE=1` na ho) aur SSE par `tool_start`/`tool_end` events dete hain.
+- `port_scan`, `dir_scan` aur `input_probe` approval maangte hain (jab tak session auto-approve ya `AUTO_APPROVE=1` ON na ho) aur SSE par `tool_start`/`tool_end` events dete hain.
 - `input_probe` sirf non-destructive detection payloads bhejta hai (evidence return karta hai, exploitation nahi).
-- Docker image me real CLIs installed hain: `nmap`, `sqlmap`, `nikto`, `whatweb`, `gobuster`, `ffuf` (bash se available, approval guard ke saath). Sirf apne authorized targets par use karo; no third-party targets, no DoS/brute-force/mass exploitation.
+- Docker image me real CLIs installed hain: `nmap`, `sqlmap`, `nikto`, `whatweb`, `gobuster`, `ffuf` (bash se available, approval guard ke saath). Never attack third-party sites; no DoS/brute-force/mass exploitation; always confirm authorization.
 
 Docker build/run (deploy nahi karta):
 
@@ -178,7 +182,13 @@ docker run --rm -p 3000:3000 --env-file .env -e HOST=0.0.0.0 max-ai
 
 Risky action aane par agent **ruk jaata hai** (kuch execute nahi hota), session me pending approval save hota hai, aur UI/SSE par `approval_required` event jaata hai. Aap approve ya deny karte ho, phir agent wahi se continue karta hai (SSE `approval_resolved` event + `tool_start`/`tool_end`/`done`). Deny karne par agent us action ko retry nahi karta. Pending approval tool chalane se pehle clear + persist hota hai, aur same session par double-approve single-flight guard se block hota hai (409), taaki action repeat na ho. UI approval card click karte hi turant hat jaata hai aur error par session state server se reload hoti hai.
 
-`AUTO_APPROVE=1` sab approvals bypass kar deta hai — sirf trusted local use ke liye.
+**Approve All (per-session auto-approve):**
+- Approval card me **✓✓ Approve All** button hai: `POST /api/approve` with `{sessionId, approvalId, approved:true, approveAll:true}` pending action approve karta hai aur `session.autoApprove = true` set karke persist karta hai, taaki us session ke baaki risky tools bina puche chalein.
+- Session flag `GET /api/sessions/:id` me `autoApprove` ke roop me expose hota hai; UI me **Auto-approve ON ✕** chip dikhta hai.
+- Off karne ke liye `POST /api/sessions/:id/auto-approve` with `{enabled:false}` (ya UI chip click). Naya session default `autoApprove: false` ke saath banta hai.
+- Deny karna ya `approveAll` ke bina approve karna flag ON nahi karta. SSE `approval_resolved` event me `autoApprove` state bhi aati hai.
+
+`AUTO_APPROVE=1` globally sab approvals bypass kar deta hai — sirf trusted local use ke liye.
 
 ---
 

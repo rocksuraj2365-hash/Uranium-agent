@@ -12,7 +12,18 @@ import { isPrivateHost } from './net-guard.js';
 const execFileAsync = promisify(execFile);
 
 export const SCOPE_ERROR = 'Out of scope — only authorized targets allowed';
+export const NON_AUTHORIZED_SCOPE_ERROR =
+  'Only basic recon/port scan allowed on non-authorized targets; exploitation/active testing requires authorized scope (SECURITY_ALLOWED_TARGETS)';
 export const DEFAULT_ALLOWED_TARGETS = 'rozhost.in,*.rozhost.in';
+export const BASIC_SECURITY_TOOLS = [
+  'dns_lookup',
+  'whois_lookup',
+  'tls_info',
+  'headers_check',
+  'web_fingerprint',
+  'port_scan',
+];
+export const AUTHORIZED_ONLY_SECURITY_TOOLS = ['dir_scan', 'input_probe'];
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) MaxAI-Security/1.0 (authorized testing)';
 
 export function getAllowedTargets(env = process.env) {
@@ -77,8 +88,14 @@ export function isTargetAllowed(target, env = process.env) {
   }
 }
 
+function allowedPatterns(env, allowedTargets) {
+  return Array.isArray(allowedTargets) && allowedTargets.length
+    ? allowedTargets.map((s) => String(s).trim().toLowerCase())
+    : getAllowedTargets(env);
+}
+
 /**
- * Validate a URL/host against the allowlist and SSRF guard.
+ * Validate a URL/host for the AUTHORIZED scope (full toolkit incl. active tests).
  * Returns { hostname, host, url } or throws with the hard scope error.
  */
 export function assertInScope(target, { env = process.env, allowedTargets = null } = {}) {
@@ -92,13 +109,55 @@ export function assertInScope(target, { env = process.env, allowedTargets = null
   if (isPrivateHost(hostname)) throw new Error(SCOPE_ERROR);
   // Reject any IP literal outright (allowlist is for domains/wildcards).
   if (net.isIP(hostname.replace(/^\[|\]$/g, ''))) throw new Error(SCOPE_ERROR);
-  const allowed = Array.isArray(allowedTargets) && allowedTargets.length
-    ? allowedTargets.map((s) => String(s).trim().toLowerCase())
-    : getAllowedTargets(env);
+  const allowed = allowedPatterns(env, allowedTargets);
   if (!allowed.some((pattern) => hostMatches(hostname, pattern))) {
     throw new Error(SCOPE_ERROR);
   }
   return { hostname, host: url.host, url };
+}
+
+/**
+ * Validate a target for basic recon/port-scan tools: any public host is allowed,
+ * while localhost/private/link-local addresses are always blocked.
+ */
+export function assertBasicScope(target, { env = process.env } = {}) {
+  void env;
+  let parsed;
+  try {
+    parsed = parseTarget(target);
+  } catch {
+    throw new Error(SCOPE_ERROR);
+  }
+  const { url, hostname } = parsed;
+  if (isPrivateHost(hostname)) throw new Error(SCOPE_ERROR);
+  return { hostname, host: url.host, url };
+}
+
+/**
+ * Validate a target for authorized-only active tools (dir_scan/input_probe).
+ * Private/localhost is always blocked; public non-authorized hosts get the clear policy message.
+ */
+export function assertAuthorizedScope(target, { env = process.env, allowedTargets = null } = {}) {
+  let parsed;
+  try {
+    parsed = parseTarget(target);
+  } catch {
+    throw new Error(SCOPE_ERROR);
+  }
+  const { url, hostname } = parsed;
+  if (isPrivateHost(hostname)) throw new Error(SCOPE_ERROR);
+  if (net.isIP(hostname.replace(/^\[|\]$/g, ''))) throw new Error(SCOPE_ERROR);
+  const allowed = allowedPatterns(env, allowedTargets);
+  if (!allowed.some((pattern) => hostMatches(hostname, pattern))) {
+    throw new Error(NON_AUTHORIZED_SCOPE_ERROR);
+  }
+  return { hostname, host: url.host, url };
+}
+
+export function assertForMode(target, mode = 'authorized', opts = {}) {
+  if (mode === 'basic') return assertBasicScope(target, opts);
+  if (mode === 'authorized-only') return assertAuthorizedScope(target, opts);
+  return assertInScope(target, opts);
 }
 
 export function auditLog(config, entry = {}) {
@@ -134,22 +193,22 @@ function envFor(opts = {}) {
   return { ...process.env, ...(opts.env || {}) };
 }
 
-function urlFromTarget(target, opts = {}, defaultProtocol = 'https') {
-  const scope = assertInScope(target, { env: envFor(opts) });
+function urlFromTarget(target, opts = {}, defaultProtocol = 'https', mode = 'authorized') {
+  const scope = assertForMode(target, mode, { env: envFor(opts) });
   const u = new URL(scope.url.href);
   if (!/^https?:\/\//i.test(String(target).trim())) u.protocol = defaultProtocol;
-  return assertInScope(u.href, { env: envFor(opts) }).url;
+  return assertForMode(u.href, mode, { env: envFor(opts) }).url;
 }
 
-async function fetchInScope(urlObj, fetchImpl, init = {}, opts = {}) {
-  let current = assertInScope(urlObj.href, { env: envFor(opts) }).url;
+async function fetchInScope(urlObj, fetchImpl, init = {}, opts = {}, mode = 'authorized') {
+  let current = assertForMode(urlObj.href, mode, { env: envFor(opts) }).url;
   for (let hop = 0; hop <= 3; hop++) {
     const res = await fetchImpl(current.href, { ...init, redirect: 'manual' });
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       const loc = res.headers?.get?.('location');
       if (!loc) return res;
       if (hop === 3) throw new Error('Too many redirects.');
-      current = assertInScope(new URL(loc, current).href, { env: envFor(opts) }).url;
+      current = assertForMode(new URL(loc, current).href, mode, { env: envFor(opts) }).url;
       continue;
     }
     return res;
@@ -165,7 +224,7 @@ function readBodyLimited(res, max = 60000) {
 export async function dnsLookup(args = {}, opts = {}) {
   const target = String(args.target || args.domain || '').trim();
   return audited('dns_lookup', target, opts.config, async () => {
-    const scope = assertInScope(target, { env: envFor(opts) });
+    const scope = assertBasicScope(target, { env: envFor(opts) });
     const host = scope.hostname;
     const dnsImpl = opts.dnsImpl || dns.promises;
     const requested = args.type || args.record_type;
@@ -206,7 +265,7 @@ export async function dnsLookup(args = {}, opts = {}) {
 export async function whoisLookup(args = {}, opts = {}) {
   const target = String(args.target || args.domain || '').trim();
   return audited('whois_lookup', target, opts.config, async () => {
-    const scope = assertInScope(target, { env: envFor(opts) });
+    const scope = assertBasicScope(target, { env: envFor(opts) });
     const host = scope.hostname;
     const run = opts.execFileImpl || execFileAsync;
     let text = '';
@@ -296,7 +355,7 @@ function certSummary(cert) {
 export async function tlsInfo(args = {}, opts = {}) {
   const target = String(args.target || args.host || '').trim();
   return audited('tls_info', target, opts.config, async () => {
-    const scope = assertInScope(target, { env: envFor(opts) });
+    const scope = assertBasicScope(target, { env: envFor(opts) });
     const host = scope.hostname;
     const port = Math.min(Math.max(Number(args.port) || 443, 1), 65535);
     const connectImpl = opts.connectImpl || tls.connect;
@@ -342,13 +401,13 @@ const SECURITY_HEADERS = [
 export async function headersCheck(args = {}, opts = {}) {
   const target = String(args.target || args.url || '').trim();
   return audited('headers_check', target, opts.config, async () => {
-    const url = urlFromTarget(target, opts, 'https');
+    const url = urlFromTarget(target, opts, 'https', 'basic');
     const fetchImpl = opts.fetchImpl || globalThis.fetch;
     const res = await fetchInScope(url, fetchImpl, {
       method: 'GET',
       headers: { 'User-Agent': UA, Accept: '*/*' },
       signal: AbortSignal.timeout(opts.timeoutMs || 12000),
-    }, opts);
+    }, opts, 'basic');
     const headers = {};
     res.headers?.forEach?.((value, key) => { headers[key.toLowerCase()] = value; });
     const missing = SECURITY_HEADERS.filter((h) => !(h in headers));
@@ -403,7 +462,7 @@ function tcpProbe(host, port, timeoutMs) {
 export async function portScan(args = {}, opts = {}) {
   const target = String(args.target || args.host || '').trim();
   return audited('port_scan', target, opts.config, async () => {
-    const scope = assertInScope(target, { env: envFor(opts) });
+    const scope = assertBasicScope(target, { env: envFor(opts) });
     const host = scope.hostname;
     const ports = parsePorts(args.ports);
     const timeoutMs = Math.min(Math.max(Number(args.timeout) || 2000, 200), 5000);
@@ -451,13 +510,13 @@ const TECH_HINTS = [
 export async function webFingerprint(args = {}, opts = {}) {
   const target = String(args.target || args.url || '').trim();
   return audited('web_fingerprint', target, opts.config, async () => {
-    const url = urlFromTarget(target, opts, 'https');
+    const url = urlFromTarget(target, opts, 'https', 'basic');
     const fetchImpl = opts.fetchImpl || globalThis.fetch;
     const res = await fetchInScope(url, fetchImpl, {
       method: 'GET',
       headers: { 'User-Agent': UA, Accept: 'text/html,*/*' },
       signal: AbortSignal.timeout(opts.timeoutMs || 12000),
-    }, opts);
+    }, opts, 'basic');
     const html = await readBodyLimited(res);
     const headers = {};
     res.headers?.forEach?.((value, key) => { headers[key.toLowerCase()] = value; });
@@ -480,11 +539,11 @@ export async function webFingerprint(args = {}, opts = {}) {
     let robots = '(unavailable)';
     let sitemap = '(unavailable)';
     try {
-      const r = await fetchInScope(robotsUrl, fetchImpl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }, opts);
+      const r = await fetchInScope(robotsUrl, fetchImpl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }, opts, 'basic');
       robots = r.ok ? (await readBodyLimited(r, 1500)).trim() || '(empty)' : `HTTP ${r.status}`;
     } catch { /* ignore */ }
     try {
-      const s = await fetchInScope(sitemapUrl, fetchImpl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }, opts);
+      const s = await fetchInScope(sitemapUrl, fetchImpl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) }, opts, 'basic');
       sitemap = s.ok ? (await readBodyLimited(s, 1500)).trim() || '(empty)' : `HTTP ${s.status}`;
     } catch { /* ignore */ }
     const lines = [
@@ -520,7 +579,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function dirScan(args = {}, opts = {}) {
   const target = String(args.target || args.url || '').trim();
   return audited('dir_scan', target, opts.config, async () => {
-    const base = urlFromTarget(target, opts, 'https');
+    const base = urlFromTarget(target, opts, 'https', 'authorized-only');
     const fetchImpl = opts.fetchImpl || globalThis.fetch;
     const delayMs = opts.delayMs !== undefined ? Math.max(0, Number(opts.delayMs)) : 100;
     const concurrency = Math.min(Math.max(Number(args.concurrency) || 2, 1), 4);
@@ -536,7 +595,7 @@ export async function dirScan(args = {}, opts = {}) {
             method: 'GET',
             headers: { 'User-Agent': UA, Accept: '*/*' },
             signal: AbortSignal.timeout(opts.timeoutMs || 8000),
-          }, opts);
+          }, opts, 'authorized-only');
           if ([200, 204, 301, 302, 307, 308, 401, 403].includes(res.status)) {
             const len = res.headers?.get?.('content-length') || '';
             hits.push(`${res.status} ${p}${len ? ` (${len} bytes)` : ''}`);
@@ -588,7 +647,7 @@ function buildProbeRequest(baseUrl, param, value, method) {
 export async function inputProbe(args = {}, opts = {}) {
   const target = String(args.url || args.target || '').trim();
   return audited('input_probe', target, opts.config, async () => {
-    const base = urlFromTarget(target, opts, 'https');
+    const base = urlFromTarget(target, opts, 'https', 'authorized-only');
     const param = String(args.parameter || args.param || '').trim();
     if (!param) throw new Error('parameter is required.');
     const method = String(args.method || 'GET').toUpperCase();
@@ -609,7 +668,7 @@ export async function inputProbe(args = {}, opts = {}) {
         },
         body,
         signal: AbortSignal.timeout(timeoutMs),
-      }, opts);
+      }, opts, 'authorized-only');
       const text = await readBodyLimited(res, 50000);
       return { status: res.status, text, ms: Date.now() - started };
     };
