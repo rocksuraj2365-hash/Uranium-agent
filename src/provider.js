@@ -128,6 +128,7 @@ export async function consumeSseStream(body, onDelta) {
         }
         const entry = toolCalls.get(idx);
         if (tc.id) entry.id = tc.id;
+        if (tc.extra_content) entry.extra_content = tc.extra_content;
         if (tc.function?.name) entry.function.name += tc.function.name;
         if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
       }

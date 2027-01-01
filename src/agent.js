@@ -32,6 +32,9 @@ function normalizeAssistantMessage(message) {
             ? tc.function.arguments
             : JSON.stringify(tc.function?.arguments ?? tc.arguments ?? {}),
       },
+      // Gemini 3 requires the thought_signature returned with a function call to be
+      // echoed back on the next turn; keep any provider extra_content intact.
+      ...(tc.extra_content ? { extra_content: tc.extra_content } : {}),
     }));
   }
   return out;
