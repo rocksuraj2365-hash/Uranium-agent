@@ -168,3 +168,52 @@ export function deleteGeneratedFile(generatedDir, name) {
 }
 
 export { SandboxError };
+
+
+/** Best-effort ZIP central-directory parser: returns entry names (or null if not a valid zip). */
+export function readZipEntries(absPath) {
+  let fd;
+  try {
+    const stat = fs.statSync(absPath);
+    if (stat.size < 22) return null;
+    fd = fs.openSync(absPath, 'r');
+    const tailLen = Math.min(stat.size, 65557);
+    const tail = Buffer.alloc(tailLen);
+    fs.readSync(fd, tail, 0, tailLen, stat.size - tailLen);
+    let eocd = -1;
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd === -1) return null;
+    const total = tail.readUInt16LE(eocd + 10);
+    const cdSize = tail.readUInt32LE(eocd + 12);
+    const cdOffset = tail.readUInt32LE(eocd + 16);
+    if (total > 5000 || cdOffset + cdSize > stat.size) return null;
+    const cd = Buffer.alloc(Math.min(cdSize, 2 * 1024 * 1024));
+    fs.readSync(fd, cd, 0, cd.length, cdOffset);
+    const entries = [];
+    let off = 0;
+    for (let n = 0; n < total && off + 46 <= cd.length; n++) {
+      if (cd.readUInt32LE(off) !== 0x02014b50) break;
+      const nameLen = cd.readUInt16LE(off + 28);
+      const extraLen = cd.readUInt16LE(off + 30);
+      const commentLen = cd.readUInt16LE(off + 32);
+      const compSize = cd.readUInt32LE(off + 20);
+      const uncompSize = cd.readUInt32LE(off + 24);
+      if (off + 46 + nameLen > cd.length) break;
+      const name = cd.slice(off + 46, off + 46 + nameLen).toString('utf8');
+      if (!name.endsWith('/')) entries.push({ name, size: uncompSize, compressedSize: compSize });
+      off += 46 + nameLen + extraLen + commentLen;
+    }
+    return entries;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}

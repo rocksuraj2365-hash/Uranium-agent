@@ -83,8 +83,25 @@ export function loadConfig(env = process.env) {
     providerError = err.message;
   }
 
+  const autoApproveDefault = bool(env.AUTO_APPROVE, false);
+  const webSearchProviderDefault = String(env.WEB_SEARCH_PROVIDER || 'auto').trim().toLowerCase() || 'auto';
+  const securityAllowedTargetsDefault = String(env.SECURITY_ALLOWED_TARGETS ?? 'rozhost.in,*.rozhost.in')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
   return {
     env,
+    baseEnv: { ...env },
+    settingsFile: path.resolve(workspaceRoot, env.SETTINGS_FILE || path.join('data', 'settings.json')),
+    baseAutoApprove: autoApproveDefault,
+    baseWebSearchProvider: webSearchProviderDefault,
+    baseSecurityAllowedTargets: securityAllowedTargetsDefault,
+    baseAgentName: String(env.AGENT_NAME || '').trim() || 'Max AI',
+    baseModel: providerInfo?.model || null,
+    agentName: String(env.AGENT_NAME || '').trim() || 'Max AI',
+    modelOverride: '',
+    securityAllowedTargets: securityAllowedTargetsDefault,
     workspaceRoot,
     memoryDir: path.resolve(workspaceRoot, env.MEMORY_DIR || 'memory'),
     sessionsDir: path.resolve(workspaceRoot, env.SESSIONS_DIR || path.join('data', 'sessions')),
@@ -95,7 +112,7 @@ export function loadConfig(env = process.env) {
     automationIntervalMs: num(env.AUTOMATION_INTERVAL_MS, 30000),
     automationsEnabled: bool(env.AUTOMATIONS_ENABLED, true),
     skillsDir: path.resolve(workspaceRoot, env.SKILLS_DIR || 'skills'),
-    autoApprove: bool(env.AUTO_APPROVE, false),
+    autoApprove: autoApproveDefault,
     maxIterations: num(env.MAX_ITERATIONS, 12),
     maxToolOutput: num(env.MAX_TOOL_OUTPUT, 8000),
     maxContextChars: num(env.MAX_CONTEXT_CHARS, 120000),
@@ -112,7 +129,7 @@ export function loadConfig(env = process.env) {
     githubToken: String(env.GITHUB_TOKEN || '').trim(),
     braveApiKey: String(env.BRAVE_API_KEY || '').trim(),
     tavilyApiKey: String(env.TAVILY_API_KEY || '').trim(),
-    webSearchProvider: String(env.WEB_SEARCH_PROVIDER || 'auto').trim().toLowerCase() || 'auto',
+    webSearchProvider: webSearchProviderDefault,
     webSearchRegion: String(env.WEB_SEARCH_REGION || '').trim(),
     port: num(env.PORT, 3000),
     host: env.HOST || '127.0.0.1',

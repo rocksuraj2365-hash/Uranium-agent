@@ -9,9 +9,11 @@
     menuBtn: $('menuBtn'),
     newChatBtn: $('newChatBtn'),
     sessionList: $('sessionList'),
+    chatSessionsBlock: $('chatSessionsBlock'),
     providerBadge: $('providerBadge'),
     tokenInput: $('tokenInput'),
     tokenSave: $('tokenSave'),
+    brandName: $('brandName'),
     chatTitle: $('chatTitle'),
     chatSub: $('chatSub'),
     statusDot: $('statusDot'),
@@ -23,29 +25,54 @@
     input: $('input'),
     sendBtn: $('sendBtn'),
     srStatus: $('srStatus'),
-    filesBtn: $('filesBtn'),
-    autoBtn: $('autoBtn'),
     autoApproveChip: $('autoApproveChip'),
-    webBtn: $('webBtn'),
-    webPanel: $('webPanel'),
-    webClose: $('webClose'),
-    panelBackdrop: $('panelBackdrop'),
-    filesPanel: $('filesPanel'),
-    filesClose: $('filesClose'),
+    filesGrid: $('filesGrid'),
     filesRefresh: $('filesRefresh'),
-    filesList: $('filesList'),
-    automationsPanel: $('automationsPanel'),
-    autoClose: $('autoClose'),
+    fileSearch: $('fileSearch'),
+    automationsList: $('automationsList'),
     automationForm: $('automationForm'),
     autoName: $('autoName'),
     autoSchedule: $('autoSchedule'),
     autoPrompt: $('autoPrompt'),
-    automationsList: $('automationsList'),
+    memoryList: $('memoryList'),
+    memoryNewBtn: $('memoryNewBtn'),
+    memoryRefresh: $('memoryRefresh'),
+    memoryName: $('memoryName'),
+    memoryContent: $('memoryContent'),
+    memoryModeBadge: $('memoryModeBadge'),
+    memorySave: $('memorySave'),
+    memoryDelete: $('memoryDelete'),
+    memoryPreviewToggle: $('memoryPreviewToggle'),
+    memoryPreview: $('memoryPreview'),
+    skillsGrid: $('skillsGrid'),
+    skillsRefresh: $('skillsRefresh'),
+    subagentForm: $('subagentForm'),
+    subName: $('subName'),
+    subDescription: $('subDescription'),
+    subPrompt: $('subPrompt'),
+    subTools: $('subTools'),
+    subagentsList: $('subagentsList'),
+    settingsForm: $('settingsForm'),
+    setAutoApprove: $('setAutoApprove'),
+    setTargets: $('setTargets'),
+    setWebProvider: $('setWebProvider'),
+    setModel: $('setModel'),
+    setAgentName: $('setAgentName'),
+    settingsStatus: $('settingsStatus'),
+    settingsInfo: $('settingsInfo'),
+    previewModal: $('previewModal'),
+    previewBody: $('previewBody'),
+    previewTitle: $('previewTitle'),
+    previewMeta: $('previewMeta'),
+    previewIcon: $('previewIcon'),
+    previewDownload: $('previewDownload'),
+    previewClose: $('previewClose'),
   };
 
   const welcomeNode = $('welcome').cloneNode(true);
 
   const state = {
+    section: 'chat',
     sessionId: null,
     sessions: [],
     messages: [],
@@ -56,7 +83,26 @@
     error: null,
     live: null,
     files: [],
+    fileFilter: '',
     automations: [],
+    memoryPages: [],
+    memoryMode: 'idle', // idle | edit | new
+    memoryCurrent: null,
+    memoryShowPreview: false,
+    skills: [],
+    subagents: [],
+    settings: null,
+  };
+
+  const SECTION_META = {
+    chat: { title: 'Chat', sub: 'tools · memory · subagents · approval guard' },
+    files: { title: 'Files', sub: 'previews for images, PDF, video, audio, HTML, docs & ZIP' },
+    web: { title: 'Web', sub: 'search · news · images · fetch' },
+    automations: { title: 'Automations', sub: 'scheduled prompts' },
+    memory: { title: 'Memory', sub: 'profile · preferences · topics' },
+    skills: { title: 'Skills', sub: 'SKILL.md library' },
+    subagents: { title: 'Subagents', sub: 'reusable agent profiles' },
+    settings: { title: 'Settings', sub: 'safe runtime settings' },
   };
 
   /* ---------------- helpers ---------------- */
@@ -100,7 +146,7 @@
         }
       };
       for (const line of lines) {
-        const h = line.match(/^(#{1,3})\s+(.*)$/);
+        const h = line.match(/^(#{1,4})\s+(.*)$/);
         const ul = line.match(/^\s*[-*]\s+(.*)$/);
         const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
         if (h) {
@@ -127,6 +173,10 @@
           flushPara();
           closeList();
           out.push(`<blockquote>${inlineMd(escapeHtml(line.replace(/^\s*>\s?/, '')))}</blockquote>`);
+        } else if (/^\s*(---|\*\*\*)\s*$/.test(line)) {
+          flushPara();
+          closeList();
+          out.push('<hr>');
         } else if (line.trim() === '') {
           flushPara();
           closeList();
@@ -165,6 +215,14 @@
       throw new Error(data.error || `Request failed (HTTP ${res.status})`);
     }
     return data;
+  }
+
+  async function fetchTextWithAuth(url) {
+    const headers = {};
+    if (state.token) headers['x-agent-token'] = state.token;
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(`Could not load preview (HTTP ${res.status}).`);
+    return res.text();
   }
 
   async function streamChat(path, payload, onEvent) {
@@ -281,15 +339,36 @@
     return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
   }
 
+  function extOf(name) {
+    return String(name || '').toLowerCase().split('.').pop() || '';
+  }
+
   function fileIcon(name) {
-    const ext = String(name || '').toLowerCase().split('.').pop();
+    const ext = extOf(name);
     if (ext === 'zip') return '🗜️';
     if (ext === 'pdf') return '📕';
-    if (['docx', 'doc', 'md', 'txt'].includes(ext)) return '📄';
+    if (['docx', 'doc'].includes(ext)) return '📝';
+    if (['md', 'txt'].includes(ext)) return '📄';
     if (['xlsx', 'xls', 'csv'].includes(ext)) return '📊';
-    if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) return '🖼️';
-    if (['mp3', 'wav', 'ogg'].includes(ext)) return '🎵';
+    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) return '🖼️';
+    if (['mp4', 'webm', 'mov'].includes(ext)) return '🎬';
+    if (['mp3', 'wav', 'ogg', 'm4a'].includes(ext)) return '🎵';
+    if (['html', 'htm'].includes(ext)) return '🌐';
+    if (['js', 'mjs', 'ts', 'py', 'sh', 'json', 'css', 'xml', 'yml', 'yaml'].includes(ext)) return '⌨️';
     return '📦';
+  }
+
+  function previewKind(name) {
+    const ext = extOf(name);
+    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) return 'image';
+    if (ext === 'pdf') return 'pdf';
+    if (['mp4', 'webm', 'mov'].includes(ext)) return 'video';
+    if (['mp3', 'wav', 'ogg', 'm4a'].includes(ext)) return 'audio';
+    if (['html', 'htm'].includes(ext)) return 'html';
+    if (['md', 'markdown'].includes(ext)) return 'markdown';
+    if (ext === 'zip') return 'zip';
+    if (['txt', 'json', 'csv', 'log', 'xml', 'yaml', 'yml', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'css', 'py', 'sh', 'sql', 'ini', 'conf'].includes(ext)) return 'text';
+    return 'other';
   }
 
   function extractGeneratedPaths(text) {
@@ -305,10 +384,194 @@
     return `/api/files/${encodeURIComponent(name)}`;
   }
 
-  function makeFileCard(name, meta = {}, { showDelete = false } = {}) {
+  function previewUrl(path) {
+    return `/api/preview/${String(path).split('/').map(encodeURIComponent).join('/')}`;
+  }
+
+  /* ---------------- preview modal ---------------- */
+  function closePreview() {
+    els.previewModal.classList.add('hidden');
+    els.previewBody.innerHTML = '';
+    els.previewBody.querySelectorAll('video, audio').forEach((m) => {
+      try {
+        m.pause();
+      } catch {
+        /* ignore */
+      }
+    });
+  }
+
+  async function openPreview(path, displayName, meta = {}) {
+    const name = displayName || String(path).split('/').pop();
+    const kind = previewKind(name);
+    els.previewIcon.textContent = fileIcon(name);
+    els.previewTitle.textContent = name;
+    const bits = [];
+    if (meta.size !== undefined) bits.push(formatBytes(meta.size));
+    if (meta.mtime || meta.modifiedAt) bits.push(formatDate(meta.mtime || meta.modifiedAt));
+    bits.push(kind === 'other' ? 'file' : kind);
+    els.previewMeta.textContent = bits.join(' · ');
+    const isGenerated = String(path).startsWith('generated/');
+    if (isGenerated) {
+      const base = String(path).slice('generated/'.length);
+      els.previewDownload.href = downloadUrl(base);
+      els.previewDownload.setAttribute('download', base);
+      els.previewDownload.classList.remove('hidden');
+    } else {
+      els.previewDownload.href = previewUrl(path);
+      els.previewDownload.setAttribute('download', name);
+      els.previewDownload.classList.remove('hidden');
+    }
+    els.previewModal.classList.remove('hidden');
+    els.previewBody.innerHTML = '<div class="preview-loading"><span class="spinner"></span> Loading preview…</div>';
+    const src = previewUrl(path);
+
+    try {
+      if (kind === 'image') {
+        els.previewBody.innerHTML = '';
+        const img = document.createElement('img');
+        img.className = 'preview-media preview-image';
+        img.src = src;
+        img.alt = name;
+        img.addEventListener('error', () => {
+          els.previewBody.innerHTML = '<div class="preview-fallback">Image load nahi hui. Download button try karo.</div>';
+        });
+        els.previewBody.appendChild(img);
+      } else if (kind === 'pdf') {
+        els.previewBody.innerHTML = '';
+        const frame = document.createElement('iframe');
+        frame.className = 'preview-frame';
+        frame.src = src;
+        frame.title = name;
+        els.previewBody.appendChild(frame);
+      } else if (kind === 'video') {
+        els.previewBody.innerHTML = '';
+        const video = document.createElement('video');
+        video.className = 'preview-media preview-video';
+        video.controls = true;
+        video.preload = 'metadata';
+        video.src = src;
+        els.previewBody.appendChild(video);
+      } else if (kind === 'audio') {
+        els.previewBody.innerHTML = '';
+        const wrap = document.createElement('div');
+        wrap.className = 'preview-audio-wrap';
+        const art = document.createElement('div');
+        art.className = 'preview-audio-art';
+        art.textContent = '🎵';
+        const audio = document.createElement('audio');
+        audio.className = 'preview-audio';
+        audio.controls = true;
+        audio.src = src;
+        wrap.append(art, audio);
+        els.previewBody.appendChild(wrap);
+      } else if (kind === 'html') {
+        const html = await fetchTextWithAuth(src);
+        els.previewBody.innerHTML = '';
+        const frame = document.createElement('iframe');
+        frame.className = 'preview-frame preview-html';
+        frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups');
+        frame.title = name;
+        frame.srcdoc = html;
+        els.previewBody.appendChild(frame);
+      } else if (kind === 'markdown') {
+        const text = await fetchTextWithAuth(src);
+        els.previewBody.innerHTML = `<div class="markdown-body preview-markdown">${renderMarkdown(text)}</div>`;
+      } else if (kind === 'text') {
+        const text = await fetchTextWithAuth(src);
+        const pre = document.createElement('pre');
+        pre.className = 'preview-code';
+        const code = document.createElement('code');
+        code.textContent = text.length > 300000 ? `${text.slice(0, 300000)}\n… [preview truncated]` : text;
+        pre.appendChild(code);
+        els.previewBody.innerHTML = '';
+        els.previewBody.appendChild(pre);
+      } else if (kind === 'zip') {
+        let entries = Array.isArray(meta.entries) ? meta.entries : null;
+        if (!entries && isGenerated) {
+          try {
+            const base = String(path).slice('generated/'.length);
+            const data = await api(`/api/files/${encodeURIComponent(base)}/meta`);
+            entries = data.meta?.entries || null;
+          } catch {
+            entries = null;
+          }
+        }
+        els.previewBody.innerHTML = '';
+        const info = document.createElement('div');
+        info.className = 'preview-zip-info';
+        if (entries && entries.length) {
+          info.textContent = `Archive contains ${entries.length} file${entries.length === 1 ? '' : 's'}:`;
+          const list = document.createElement('ul');
+          list.className = 'zip-entries';
+          for (const e of entries) {
+            const li = document.createElement('li');
+            const nm = document.createElement('span');
+            nm.textContent = e.name;
+            const sz = document.createElement('span');
+            sz.className = 'zip-size';
+            sz.textContent = formatBytes(e.size);
+            li.append(nm, sz);
+            list.appendChild(li);
+          }
+          els.previewBody.append(info, list);
+        } else {
+          info.textContent = 'ZIP archive — download to extract files.';
+          els.previewBody.appendChild(info);
+        }
+      } else {
+        els.previewBody.innerHTML = `<div class="preview-fallback"><div class="preview-fallback-icon">${fileIcon(name)}</div><p>Is file type ka inline preview available nahi hai.</p><p class="muted">Download button se file le lo.</p></div>`;
+      }
+    } catch (err) {
+      els.previewBody.innerHTML = `<div class="preview-fallback">⚠ ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  /* ---------------- navigation ---------------- */
+  function closeSidebar() {
+    els.sidebar.classList.remove('open');
+    els.overlay.classList.add('hidden');
+  }
+  function openSidebar() {
+    els.sidebar.classList.add('open');
+    els.overlay.classList.remove('hidden');
+  }
+
+  function switchSection(name, { silent = false } = {}) {
+    const section = SECTION_META[name] ? name : 'chat';
+    state.section = section;
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === section));
+    document.querySelectorAll('.nav-item, .bottom-nav-item').forEach((b) => b.classList.toggle('active', b.dataset.section === section));
+    if (els.chatSessionsBlock) els.chatSessionsBlock.classList.toggle('hidden', section !== 'chat');
+    const meta = SECTION_META[section];
+    if (section === 'chat') {
+      els.chatTitle.textContent = currentTitle();
+      els.chatSub.textContent = meta.sub;
+    } else {
+      els.chatTitle.textContent = meta.title;
+      els.chatSub.textContent = meta.sub;
+    }
+    closeSidebar();
+    if (!silent) {
+      if (section === 'files') loadFiles();
+      else if (section === 'automations') loadAutomations();
+      else if (section === 'memory') loadMemory();
+      else if (section === 'skills') loadSkills();
+      else if (section === 'subagents') loadSubagents();
+      else if (section === 'settings') loadSettings();
+      else if (section === 'chat') els.input.focus();
+    }
+  }
+
+  /* ---------------- files ---------------- */
+  function makeFileCard(name, meta = {}, { showDelete = false, path = null } = {}) {
     const cleanName = String(name).replace(/^generated\//, '');
+    const filePath = path || `generated/${cleanName}`;
     const card = document.createElement('div');
     card.className = 'file-card';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.title = 'Click to preview';
     const icon = document.createElement('span');
     icon.className = 'file-icon';
     icon.textContent = fileIcon(cleanName);
@@ -322,21 +585,43 @@
     const bits = [];
     if (meta.size !== undefined) bits.push(formatBytes(meta.size));
     if (meta.mtime || meta.modifiedAt) bits.push(formatDate(meta.mtime || meta.modifiedAt));
-    sub.textContent = bits.join(' · ') || 'generated file';
+    bits.push(extOf(cleanName).toUpperCase() || 'FILE');
+    sub.textContent = bits.join(' · ');
     info.append(title, sub);
+    const actions = document.createElement('div');
+    actions.className = 'file-card-actions';
+    const previewBtn = document.createElement('button');
+    previewBtn.className = 'btn btn-ghost btn-sm file-preview-btn';
+    previewBtn.type = 'button';
+    previewBtn.textContent = '👁 Preview';
+    previewBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openPreview(filePath, cleanName, meta);
+    });
     const link = document.createElement('a');
     link.className = 'btn btn-ghost btn-sm file-download';
     link.href = downloadUrl(cleanName);
     link.setAttribute('download', cleanName);
-    link.textContent = '⬇ Download';
-    card.append(icon, info, link);
+    link.textContent = '⬇';
+    link.title = 'Download';
+    link.addEventListener('click', (ev) => ev.stopPropagation());
+    actions.append(previewBtn, link);
+    card.append(icon, info, actions);
+    card.addEventListener('click', () => openPreview(filePath, cleanName, meta));
+    card.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        openPreview(filePath, cleanName, meta);
+      }
+    });
     if (showDelete) {
       const del = document.createElement('button');
       del.className = 'file-delete';
       del.type = 'button';
       del.title = 'Delete file';
       del.textContent = '✕';
-      del.addEventListener('click', async () => {
+      del.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
         if (!confirm(`Delete generated/${cleanName}?`)) return;
         try {
           await api(downloadUrl(cleanName), { method: 'DELETE' });
@@ -345,19 +630,26 @@
           showError(err.message);
         }
       });
-      card.appendChild(del);
+      actions.appendChild(del);
     }
     return card;
   }
 
   function renderFiles() {
-    els.filesList.innerHTML = '';
+    if (!els.filesGrid) return;
+    els.filesGrid.innerHTML = '';
+    const filter = state.fileFilter.trim().toLowerCase();
+    const list = state.files.filter((f) => !filter || f.name.toLowerCase().includes(filter));
     if (!state.files.length) {
-      els.filesList.innerHTML = '<div class="empty-hint">No generated files yet. Ask Max AI to create a document, image or ZIP.</div>';
+      els.filesGrid.innerHTML = '<div class="empty-hint">No generated files yet. Ask Max AI to create a document, image, audio or ZIP.</div>';
       return;
     }
-    for (const f of state.files) {
-      els.filesList.appendChild(makeFileCard(f.name, f, { showDelete: true }));
+    if (!list.length) {
+      els.filesGrid.innerHTML = '<div class="empty-hint">No files match your search.</div>';
+      return;
+    }
+    for (const f of list) {
+      els.filesGrid.appendChild(makeFileCard(f.name, f, { showDelete: true }));
     }
   }
 
@@ -367,12 +659,13 @@
       state.files = data.files || [];
       renderFiles();
     } catch (err) {
-      if (els.filesList) {
-        els.filesList.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+      if (els.filesGrid) {
+        els.filesGrid.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
       }
     }
   }
 
+  /* ---------------- automations ---------------- */
   function renderAutomations() {
     els.automationsList.innerHTML = '';
     if (!state.automations.length) {
@@ -464,37 +757,332 @@
     }
   }
 
-  function closePanels() {
-    els.filesPanel.classList.add('hidden');
-    els.automationsPanel.classList.add('hidden');
-    if (els.webPanel) els.webPanel.classList.add('hidden');
-    els.panelBackdrop.classList.add('hidden');
-  }
-
-  function openPanel(which) {
-    closePanels();
-    if (which === 'files') {
-      els.filesPanel.classList.remove('hidden');
-      loadFiles();
-    } else if (which === 'web') {
-      if (els.webPanel) els.webPanel.classList.remove('hidden');
-    } else {
-      els.automationsPanel.classList.remove('hidden');
-      loadAutomations();
+  /* ---------------- memory ---------------- */
+  function renderMemoryList() {
+    els.memoryList.innerHTML = '';
+    if (!state.memoryPages.length) {
+      els.memoryList.innerHTML = '<div class="empty-hint">Memory wiki is empty. Create a page to get started.</div>';
+      return;
     }
-    els.panelBackdrop.classList.remove('hidden');
+    for (const p of state.memoryPages) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = `memory-item${state.memoryCurrent === p.name ? ' active' : ''}`;
+      const top = document.createElement('div');
+      top.className = 'memory-item-top';
+      const icon = document.createElement('span');
+      icon.textContent = p.name === 'profile.md' ? '👤' : p.name === 'preferences.md' ? '⭐' : '📝';
+      const title = document.createElement('span');
+      title.className = 'memory-item-title';
+      title.textContent = p.title || p.name;
+      top.append(icon, title);
+      const name = document.createElement('div');
+      name.className = 'memory-item-name';
+      name.textContent = p.name;
+      const prev = document.createElement('div');
+      prev.className = 'memory-item-preview';
+      prev.textContent = p.preview || '(empty)';
+      item.append(top, name, prev);
+      item.addEventListener('click', () => openMemoryPage(p.name));
+      els.memoryList.appendChild(item);
+    }
   }
 
-  /* ---------------- sidebar ---------------- */
-  function openSidebar() {
-    els.sidebar.classList.add('open');
-    els.overlay.classList.remove('hidden');
-  }
-  function closeSidebar() {
-    els.sidebar.classList.remove('open');
-    els.overlay.classList.add('hidden');
+  async function loadMemory() {
+    try {
+      const data = await api('/api/memory');
+      state.memoryPages = data.pages || [];
+      renderMemoryList();
+    } catch (err) {
+      els.memoryList.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+    }
   }
 
+  async function openMemoryPage(name) {
+    try {
+      const data = await api(`/api/memory/${String(name).split('/').map(encodeURIComponent).join('/')}`);
+      const page = data.page;
+      state.memoryMode = 'edit';
+      state.memoryCurrent = page.name;
+      els.memoryName.value = page.name;
+      els.memoryContent.value = page.content;
+      els.memoryModeBadge.textContent = 'editing';
+      els.memoryModeBadge.className = 'badge on';
+      els.memoryDelete.disabled = false;
+      updateMemoryPreview();
+      renderMemoryList();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  function newMemoryPage() {
+    state.memoryMode = 'new';
+    state.memoryCurrent = null;
+    els.memoryName.value = '';
+    els.memoryContent.value = '# New page\n\n- ';
+    els.memoryModeBadge.textContent = 'new page';
+    els.memoryModeBadge.className = 'badge warn';
+    els.memoryDelete.disabled = true;
+    updateMemoryPreview();
+    renderMemoryList();
+    els.memoryName.focus();
+  }
+
+  function updateMemoryPreview() {
+    if (!els.memoryPreview) return;
+    els.memoryPreview.classList.toggle('hidden', !state.memoryShowPreview);
+    if (state.memoryShowPreview) {
+      els.memoryPreview.innerHTML = renderMarkdown(els.memoryContent.value);
+    }
+  }
+
+  async function saveMemoryPage() {
+    const name = els.memoryName.value.trim();
+    const content = els.memoryContent.value;
+    if (!name) {
+      els.memoryModeBadge.textContent = 'name required';
+      els.memoryName.focus();
+      return;
+    }
+    try {
+      if (state.memoryMode === 'new' || !state.memoryCurrent) {
+        await api('/api/memory', { method: 'POST', body: JSON.stringify({ name, content }) });
+        state.memoryMode = 'edit';
+      } else {
+        await api(`/api/memory/${state.memoryCurrent.split('/').map(encodeURIComponent).join('/')}`, {
+          method: 'PUT',
+          body: JSON.stringify({ content }),
+        });
+      }
+      await loadMemory();
+      state.memoryCurrent = name.toLowerCase().endsWith('.md') ? name : `${name}.md`;
+      els.memoryModeBadge.textContent = 'saved ✓';
+      els.memoryModeBadge.className = 'badge on';
+      renderMemoryList();
+    } catch (err) {
+      els.memoryModeBadge.textContent = err.message;
+      els.memoryModeBadge.className = 'badge err';
+    }
+  }
+
+  async function deleteMemoryPage() {
+    if (!state.memoryCurrent) return;
+    if (!confirm(`Delete memory page "${state.memoryCurrent}"?`)) return;
+    try {
+      await api(`/api/memory/${state.memoryCurrent.split('/').map(encodeURIComponent).join('/')}`, { method: 'DELETE' });
+      state.memoryMode = 'idle';
+      state.memoryCurrent = null;
+      els.memoryName.value = '';
+      els.memoryContent.value = '';
+      els.memoryModeBadge.textContent = 'select a page';
+      els.memoryModeBadge.className = 'badge';
+      els.memoryDelete.disabled = true;
+      updateMemoryPreview();
+      await loadMemory();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  /* ---------------- skills ---------------- */
+  function renderSkills() {
+    els.skillsGrid.innerHTML = '';
+    if (!state.skills.length) {
+      els.skillsGrid.innerHTML = '<div class="empty-hint">No skills found. Add skills/&lt;name&gt;/SKILL.md to create one.</div>';
+      return;
+    }
+    for (const s of state.skills) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'skill-card';
+      const head = document.createElement('div');
+      head.className = 'skill-head';
+      const icon = document.createElement('span');
+      icon.className = 'skill-icon';
+      icon.textContent = '🧩';
+      const title = document.createElement('span');
+      title.className = 'skill-title';
+      title.textContent = s.title || s.name;
+      head.append(icon, title);
+      const name = document.createElement('div');
+      name.className = 'skill-name';
+      name.textContent = `skills/${s.name}/SKILL.md`;
+      const desc = document.createElement('p');
+      desc.className = 'skill-desc';
+      desc.textContent = s.description || 'No description.';
+      card.append(head, name, desc);
+      card.addEventListener('click', () => openSkill(s.name));
+      els.skillsGrid.appendChild(card);
+    }
+  }
+
+  async function loadSkills() {
+    try {
+      const data = await api('/api/skills');
+      state.skills = data.skills || [];
+      renderSkills();
+    } catch (err) {
+      els.skillsGrid.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function openSkill(name) {
+    try {
+      const data = await api(`/api/skills/${encodeURIComponent(name)}`);
+      const skill = data.skill;
+      els.previewIcon.textContent = '🧩';
+      els.previewTitle.textContent = skill.title || skill.name;
+      els.previewMeta.textContent = `skills/${skill.name}/SKILL.md`;
+      els.previewDownload.classList.add('hidden');
+      els.previewBody.innerHTML = `<div class="markdown-body preview-markdown">${renderMarkdown(skill.content)}</div>`;
+      els.previewModal.classList.remove('hidden');
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  /* ---------------- subagents ---------------- */
+  function renderSubagents() {
+    els.subagentsList.innerHTML = '';
+    if (!state.subagents.length) {
+      els.subagentsList.innerHTML = '<div class="empty-hint">No subagent profiles yet. Create one above.</div>';
+      return;
+    }
+    for (const p of state.subagents) {
+      const card = document.createElement('div');
+      card.className = 'subagent-card';
+      const head = document.createElement('div');
+      head.className = 'subagent-head';
+      const title = document.createElement('div');
+      title.className = 'subagent-name';
+      title.textContent = `🤖 ${p.name}`;
+      const del = document.createElement('button');
+      del.className = 'btn btn-deny btn-sm';
+      del.type = 'button';
+      del.textContent = 'Delete';
+      del.addEventListener('click', async () => {
+        if (!confirm(`Delete subagent profile "${p.name}"?`)) return;
+        try {
+          await api(`/api/subagents/${encodeURIComponent(p.name)}`, { method: 'DELETE' });
+          await loadSubagents();
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+      head.append(title, del);
+      const desc = document.createElement('div');
+      desc.className = 'subagent-desc';
+      desc.textContent = p.description || '(no description)';
+      const tools = document.createElement('div');
+      tools.className = 'subagent-tools';
+      tools.textContent = `Tools: ${p.allowedTools && p.allowedTools.length ? p.allowedTools.join(', ') : 'default'}`;
+      const prompt = document.createElement('pre');
+      prompt.className = 'subagent-prompt';
+      prompt.textContent = p.systemPrompt;
+      card.append(head, desc, tools, prompt);
+      els.subagentsList.appendChild(card);
+    }
+  }
+
+  async function loadSubagents() {
+    try {
+      const data = await api('/api/subagents');
+      state.subagents = data.profiles || [];
+      renderSubagents();
+    } catch (err) {
+      els.subagentsList.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  /* ---------------- settings ---------------- */
+  function renderSettingsInfo(s) {
+    const rows = [
+      ['Agent', s.agentName || 'Max AI'],
+      ['Provider', s.provider || 'not configured'],
+      ['Active model', s.model || '—'],
+      ['Model override', s.modelOverride || 'none (default)'],
+      ['Version', s.version || '—'],
+      ['Auth', s.authEnabled ? 'enabled' : 'disabled (local / AUTH_DISABLED)'],
+      ['Workspace', s.workspace?.root || '—'],
+      ['Generated files', s.workspace?.generated || '—'],
+      ['Memory folder', s.workspace?.memory || '—'],
+      ['Skills folder', s.workspace?.skills || '—'],
+      ['Feature flags', Object.entries(s.featureFlags || {}).map(([k, v]) => `${k}: ${v ? 'on' : 'off'}`).join(' · ')],
+    ];
+    els.settingsInfo.innerHTML = '';
+    for (const [k, v] of rows) {
+      const cell = document.createElement('div');
+      cell.className = 'info-cell';
+      const key = document.createElement('div');
+      key.className = 'info-key';
+      key.textContent = k;
+      const val = document.createElement('div');
+      val.className = 'info-val';
+      val.textContent = String(v);
+      cell.append(key, val);
+      els.settingsInfo.appendChild(cell);
+    }
+  }
+
+  function applySettingsToUi(s) {
+    if (!s) return;
+    if (s.agentName && els.brandName) els.brandName.textContent = s.agentName;
+    document.title = s.agentName ? `${s.agentName} — personal agent` : 'Max AI';
+    if (s.autoApprove) {
+      els.chatSub.textContent = 'auto-approve ON · approval guard OFF';
+    } else if (state.section === 'chat') {
+      els.chatSub.textContent = SECTION_META.chat.sub;
+    }
+  }
+
+  async function loadSettings() {
+    try {
+      const data = await api('/api/settings');
+      const s = data.settings;
+      state.settings = s;
+      els.setAutoApprove.checked = Boolean(s.autoApprove);
+      els.setTargets.value = (s.securityAllowedTargets || []).join(', ');
+      els.setWebProvider.value = s.webSearchProvider || 'auto';
+      els.setModel.value = s.modelOverride || '';
+      els.setAgentName.value = s.agentName || '';
+      renderSettingsInfo(s);
+      applySettingsToUi(s);
+    } catch (err) {
+      els.settingsInfo.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  async function saveSettings() {
+    const payload = {
+      autoApprove: Boolean(els.setAutoApprove.checked),
+      securityAllowedTargets: els.setTargets.value.split(',').map((s) => s.trim()).filter(Boolean),
+      webSearchProvider: els.setWebProvider.value,
+      modelOverride: els.setModel.value.trim(),
+      agentName: els.setAgentName.value.trim() || 'Max AI',
+    };
+    els.settingsStatus.textContent = 'Saving…';
+    els.settingsStatus.className = 'settings-status';
+    try {
+      const data = await api('/api/settings', { method: 'PATCH', body: JSON.stringify(payload) });
+      state.settings = data.settings;
+      renderSettingsInfo(data.settings);
+      applySettingsToUi(data.settings);
+      els.settingsStatus.textContent = '✓ Saved';
+      els.settingsStatus.className = 'settings-status ok';
+      await loadHealth();
+      setTimeout(() => {
+        if (els.settingsStatus.textContent === '✓ Saved') {
+          els.settingsStatus.textContent = '';
+        }
+      }, 2500);
+    } catch (err) {
+      els.settingsStatus.textContent = `⚠ ${err.message}`;
+      els.settingsStatus.className = 'settings-status err';
+    }
+  }
+
+  /* ---------------- sidebar sessions ---------------- */
   function renderSessions() {
     els.sessionList.innerHTML = '';
     if (!state.sessions.length) {
@@ -538,6 +1126,7 @@
       item.addEventListener('click', () => {
         openSession(s.id);
         closeSidebar();
+        if (state.section !== 'chat') switchSection('chat', { silent: true });
       });
       els.sessionList.appendChild(item);
     }
@@ -613,7 +1202,7 @@
       for (const p of generated) {
         const name = p.replace(/^generated\//, '');
         const meta = state.files.find((f) => f.name === name) || {};
-        cards.appendChild(makeFileCard(name, meta));
+        cards.appendChild(makeFileCard(name, meta, { path: p }));
       }
       wrap.append(details, cards);
       return wrap;
@@ -763,7 +1352,6 @@
       return;
     }
 
-    // map tool_call_id -> tool result message
     const results = new Map();
     for (const m of state.messages) {
       if (m.role === 'tool' && m.tool_call_id) results.set(m.tool_call_id, m);
@@ -916,7 +1504,7 @@
     renderApproval();
     updateComposerState();
     renderAutoApproveChip();
-    els.chatTitle.textContent = currentTitle();
+    if (state.section === 'chat') els.chatTitle.textContent = currentTitle();
   }
 
   function currentTitle() {
@@ -931,6 +1519,11 @@
     state.busy = false;
     els.statusDot.className = 'status-dot err';
     refresh();
+    if (state.section !== 'chat') {
+      // Still surface errors in chat view next time it is opened.
+      els.banner.textContent = `⚠ ${message}`;
+      els.banner.classList.remove('hidden');
+    }
   }
 
   /* ---------------- actions ---------------- */
@@ -991,6 +1584,7 @@
   async function sendMessage(text) {
     const message = String(text || '').trim();
     if (!message || state.busy || state.pendingApproval) return;
+    if (state.section !== 'chat') switchSection('chat', { silent: true });
     state.error = null;
     state.busy = true;
     state.live = { status: 'Soch raha hoon...', tools: [] };
@@ -1048,7 +1642,6 @@
     state.busy = true;
     state.error = null;
     if (approved && approveAll) state.autoApprove = true;
-    // Hide the approval card immediately so it never stays stuck after Approve/Deny.
     state.pendingApproval = null;
     state.live = {
       status: approved
@@ -1115,14 +1708,23 @@
         els.banner.textContent = `⚠ ${data.providerError || 'No AI provider configured'} — .env me GEMINI_API_KEY ya GROK_API_KEY daalo aur server restart karo.`;
         els.banner.classList.remove('hidden');
       }
-      els.chatSub.textContent = data.autoApprove
-        ? 'AUTO_APPROVE=1 · approval guard OFF'
-        : 'tools · memory · subagents · approval guard ON';
+      if (state.section === 'chat') {
+        if (data.autoApprove) els.chatSub.textContent = 'auto-approve ON · approval guard OFF';
+        else if (!state.settings?.agentName) els.chatSub.textContent = SECTION_META.chat.sub;
+      }
     } catch {
       els.providerBadge.textContent = 'server offline';
       els.statusDot.className = 'status-dot err';
     }
   }
+
+  /* ---------------- event wiring ---------------- */
+  document.querySelectorAll('.nav-item, .bottom-nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => switchSection(btn.dataset.section));
+  });
+  document.querySelectorAll('[data-goto]').forEach((btn) => {
+    btn.addEventListener('click', () => switchSection(btn.dataset.goto));
+  });
 
   els.composer.addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -1166,21 +1768,27 @@
     loadSessions();
   });
 
-  if (els.filesBtn) els.filesBtn.addEventListener('click', () => openPanel('files'));
-  if (els.autoBtn) els.autoBtn.addEventListener('click', () => openPanel('automations'));
-  if (els.webBtn) els.webBtn.addEventListener('click', () => openPanel('web'));
-  if (els.filesClose) els.filesClose.addEventListener('click', closePanels);
-  if (els.autoClose) els.autoClose.addEventListener('click', closePanels);
-  if (els.webClose) els.webClose.addEventListener('click', closePanels);
-  document.querySelectorAll('.web-chip').forEach((chip) => {
-    chip.addEventListener('click', () => {
-      closePanels();
-      const prompt = chip.getAttribute('data-prompt');
-      if (prompt) sendMessage(prompt);
-    });
-  });
-  if (els.panelBackdrop) els.panelBackdrop.addEventListener('click', closePanels);
   if (els.filesRefresh) els.filesRefresh.addEventListener('click', loadFiles);
+  if (els.fileSearch) {
+    els.fileSearch.addEventListener('input', () => {
+      state.fileFilter = els.fileSearch.value;
+      renderFiles();
+    });
+  }
+  if (els.skillsRefresh) els.skillsRefresh.addEventListener('click', loadSkills);
+  if (els.memoryRefresh) els.memoryRefresh.addEventListener('click', loadMemory);
+  if (els.memoryNewBtn) els.memoryNewBtn.addEventListener('click', newMemoryPage);
+  if (els.memorySave) els.memorySave.addEventListener('click', saveMemoryPage);
+  if (els.memoryDelete) els.memoryDelete.addEventListener('click', deleteMemoryPage);
+  if (els.memoryPreviewToggle) {
+    els.memoryPreviewToggle.addEventListener('click', () => {
+      state.memoryShowPreview = !state.memoryShowPreview;
+      els.memoryPreviewToggle.textContent = state.memoryShowPreview ? '✏️ Edit' : '👁 Preview';
+      updateMemoryPreview();
+    });
+  }
+  if (els.memoryContent) els.memoryContent.addEventListener('input', updateMemoryPreview);
+
   if (els.automationForm) {
     els.automationForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -1200,11 +1808,59 @@
     });
   }
 
+  if (els.subagentForm) {
+    els.subagentForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const payload = {
+        name: els.subName.value.trim(),
+        description: els.subDescription.value.trim(),
+        systemPrompt: els.subPrompt.value.trim(),
+        allowedTools: els.subTools.value.split(',').map((t) => t.trim()).filter(Boolean),
+      };
+      if (!payload.name || !payload.systemPrompt) return;
+      try {
+        await api('/api/subagents', { method: 'POST', body: JSON.stringify(payload) });
+        els.subagentForm.reset();
+        await loadSubagents();
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+  }
+
+  if (els.settingsForm) {
+    els.settingsForm.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      saveSettings();
+    });
+  }
+
+  document.querySelectorAll('.web-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const prompt = chip.getAttribute('data-prompt');
+      if (prompt) {
+        switchSection('chat', { silent: true });
+        sendMessage(prompt);
+      }
+    });
+  });
+
+  if (els.previewClose) els.previewClose.addEventListener('click', closePreview);
+  if (els.previewModal) {
+    els.previewModal.addEventListener('click', (ev) => {
+      if (ev.target === els.previewModal) closePreview();
+    });
+  }
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && !els.previewModal.classList.contains('hidden')) closePreview();
+  });
+
   bindChips();
   loadHealth();
   loadSessions();
   loadFiles();
   loadAutomations();
+  loadSettings();
   refresh();
   els.input.focus();
 })();

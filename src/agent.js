@@ -5,6 +5,7 @@ import { buildSystemPrompt } from './prompt.js';
 import { makeTitle } from './sessions.js';
 import { SubagentProfileStore } from './subagent-profiles.js';
 import { AutomationStore, runAutomationNow as runAutomationTask } from './automations.js';
+import { applyRuntimeSettings } from './settings.js';
 
 export const PENDING = 'pending_approval';
 
@@ -432,6 +433,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
 
   /** Start a new turn. sessionId null/undefined creates a new session. */
   async function run(sessionId, userMessage, { onDelta = null, signal = null, onEvent = null } = {}) {
+    applyRuntimeSettings(config);
     if (!store) throw new Error('Agent has no session store.');
     const text = String(userMessage ?? '').trim();
     if (!text) throw new Error('Message cannot be empty.');
@@ -460,6 +462,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
 
   /** Continue a paused session after the user approves or denies the pending tool call. */
   async function resume(sessionId, { approvalId, approved, approveAll = false, onDelta = null, signal = null, onEvent = null } = {}) {
+    applyRuntimeSettings(config);
     if (!store) throw new Error('Agent has no session store.');
     if (activeSessions.has(sessionId)) {
       throw Object.assign(new Error('This session is already running. Wait for the current action to finish.'), { statusCode: 409 });

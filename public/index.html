@@ -14,140 +14,327 @@
   <body>
     <div id="app">
       <div id="overlay" class="overlay hidden"></div>
-      <aside id="sidebar" class="sidebar">
+      <aside id="sidebar" class="sidebar" aria-label="Main navigation">
         <div class="sidebar-head">
           <div class="brand">
             <span class="brand-mark">⚡</span>
             <div>
-              <div class="brand-name">Max AI</div>
+              <div class="brand-name" id="brandName">Max AI</div>
               <div class="brand-sub">personal agent</div>
             </div>
           </div>
-          <button id="newChatBtn" class="btn btn-primary new-chat">+ New chat</button>
         </div>
-        <div class="sessions-label">Sessions</div>
-        <div id="sessionList" class="session-list">
-          <div class="empty-hint">No sessions yet.</div>
+
+        <nav class="side-nav" aria-label="Sections">
+          <button class="nav-item active" type="button" data-section="chat"><span class="nav-ico">💬</span><span>Chat</span></button>
+          <button class="nav-item" type="button" data-section="files"><span class="nav-ico">📁</span><span>Files</span></button>
+          <button class="nav-item" type="button" data-section="web"><span class="nav-ico">🌐</span><span>Web</span></button>
+          <button class="nav-item" type="button" data-section="automations"><span class="nav-ico">⏰</span><span>Automations</span></button>
+          <button class="nav-item" type="button" data-section="memory"><span class="nav-ico">🧠</span><span>Memory</span></button>
+          <button class="nav-item" type="button" data-section="skills"><span class="nav-ico">🧩</span><span>Skills</span></button>
+          <button class="nav-item" type="button" data-section="subagents"><span class="nav-ico">🤖</span><span>Subagents</span></button>
+          <button class="nav-item" type="button" data-section="settings"><span class="nav-ico">⚙️</span><span>Settings</span></button>
+        </nav>
+
+        <div id="chatSessionsBlock" class="sessions-block">
+          <button id="newChatBtn" class="btn btn-primary new-chat" type="button">+ New chat</button>
+          <div class="sessions-label">Sessions</div>
+          <div id="sessionList" class="session-list">
+            <div class="empty-hint">No sessions yet.</div>
+          </div>
         </div>
+
         <div class="sidebar-foot">
           <div id="providerBadge" class="provider-badge">checking provider…</div>
           <div class="token-row">
             <input id="tokenInput" type="password" placeholder="API token (optional)" autocomplete="off" />
-            <button id="tokenSave" class="btn btn-ghost" title="Save token in this browser">Save</button>
+            <button id="tokenSave" class="btn btn-ghost" type="button" title="Save token in this browser">Save</button>
           </div>
         </div>
       </aside>
 
       <main class="main">
         <header class="topbar">
-          <button id="menuBtn" class="icon-btn menu-btn" aria-label="Open sessions">☰</button>
+          <button id="menuBtn" class="icon-btn menu-btn" aria-label="Open navigation">☰</button>
           <div class="topbar-title">
             <div id="chatTitle" class="chat-title">New chat</div>
             <div id="chatSub" class="chat-sub">tools · memory · subagents</div>
           </div>
-          <button id="webBtn" class="btn btn-ghost topbar-btn" type="button" title="Web tools">🌐 <span class="topbar-btn-label">Web</span></button>
-          <button id="filesBtn" class="btn btn-ghost topbar-btn" type="button" title="Generated files">📁 <span class="topbar-btn-label">Files</span></button>
-          <button id="autoBtn" class="btn btn-ghost topbar-btn" type="button" title="Automations">⏰ <span class="topbar-btn-label">Automations</span></button>
           <button id="autoApproveChip" class="auto-chip hidden" type="button" title="Auto-approve is ON for this session — click to turn it off">Auto-approve ON ✕</button>
           <button id="logoutBtn" class="btn btn-ghost logout-btn hidden" type="button" title="Log out">Logout</button>
           <div id="statusDot" class="status-dot" title="status"></div>
         </header>
 
         <div id="banner" class="banner hidden"></div>
-
         <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
-        <section id="messages" class="messages" aria-live="polite">
-          <div class="welcome" id="welcome">
-            <div class="welcome-mark">⚡</div>
-            <h1>Max AI</h1>
-            <p>
-              Apna personal AI agent — bash, files, web search, memory wiki, skills, documents, images aur subagents ke saath.
-              Gemini ya Grok key <code>.env</code> me daalo aur kaam shuru karo.
-            </p>
-            <div class="chips">
-              <button class="chip" data-prompt="List the files in this workspace and tell me what this project is.">Explore workspace</button>
-              <button class="chip" data-prompt="Search the web for the latest Node.js 24 LTS news and summarise the top 3 results.">Web search</button>
-              <button class="chip" data-prompt="Remember that I prefer Hinglish replies and concise answers.">Save a memory</button>
-              <button class="chip" data-prompt="Create a short PDF report titled 'Weekly Plan' with 3 goals and save it to generated/.">Create a document</button>
+
+        <div class="views">
+          <!-- Chat -->
+          <section id="view-chat" class="view active" data-view="chat">
+            <section id="messages" class="messages" aria-live="polite">
+              <div class="welcome" id="welcome">
+                <div class="welcome-mark">⚡</div>
+                <h1>Max AI</h1>
+                <p>
+                  Apna personal AI agent — bash, files, web search, memory wiki, skills, documents, images, audio aur subagents ke saath.
+                  Gemini ya Grok key <code>.env</code> me daalo aur kaam shuru karo.
+                </p>
+                <div class="chips">
+                  <button class="chip" data-prompt="List the files in this workspace and tell me what this project is.">Explore workspace</button>
+                  <button class="chip" data-prompt="Search the web for the latest Node.js 24 LTS news and summarise the top 3 results.">Web search</button>
+                  <button class="chip" data-prompt="Remember that I prefer Hinglish replies and concise answers.">Save a memory</button>
+                  <button class="chip" data-prompt="Create a short PDF report titled 'Weekly Plan' with 3 goals and save it to generated/.">Create a document</button>
+                </div>
+              </div>
+            </section>
+            <div id="approvalDock" class="approval-dock hidden"></div>
+            <footer class="composer-wrap">
+              <form id="composer" class="composer">
+                <textarea
+                  id="input"
+                  rows="1"
+                  placeholder="Message Max AI…  (Enter to send, Shift+Enter for new line)"
+                  autocomplete="off"
+                ></textarea>
+                <button id="sendBtn" type="submit" class="send-btn" aria-label="Send">➤</button>
+              </form>
+              <div class="composer-note">Risky bash commands pause for your approval. Files stay inside the workspace.</div>
+            </footer>
+          </section>
+
+          <!-- Files -->
+          <section id="view-files" class="view" data-view="files">
+            <div class="section-inner">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">📁 Generated files</h2>
+                  <p class="section-sub">Preview, download ya delete karo — images, PDFs, video, audio, HTML, docs, ZIP sab yahin.</p>
+                </div>
+                <div class="section-actions">
+                  <input id="fileSearch" class="search-input" type="search" placeholder="Search files…" aria-label="Search files" />
+                  <button id="filesRefresh" class="btn btn-ghost btn-sm" type="button">↻ Refresh</button>
+                </div>
+              </div>
+              <div id="filesGrid" class="files-grid">
+                <div class="empty-hint">No generated files yet.</div>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        <div id="approvalDock" class="approval-dock hidden"></div>
+          <!-- Web -->
+          <section id="view-web" class="view" data-view="web">
+            <div class="section-inner narrow">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">🌐 Web tools</h2>
+                  <p class="section-sub">Search, news, images, clean page fetch aur HTTP requests.</p>
+                </div>
+              </div>
+              <div class="web-help">
+                <div class="web-tool"><b>web_search</b> — automatic fallback: DuckDuckGo → Bing → Wikipedia → Brave/Tavily (if keys set). Options: <code>site</code>, <code>region</code>, <code>max_results</code> (1–10).</div>
+                <div class="web-tool"><b>web_news_search</b> — recent news via Bing News RSS / Google News RSS, with web-search fallback.</div>
+                <div class="web-tool"><b>web_image_search</b> — free images from Wikimedia Commons / Openverse.</div>
+                <div class="web-tool"><b>web_fetch</b> — clean markdown-ish page text; follows redirects, handles charsets, caps size/time and extracts PDF text.</div>
+                <div class="web-tool"><b>http_request</b> — direct GET/POST/PUT/PATCH/DELETE to public URLs (SSRF guard; non-GET needs approval).</div>
+                <div class="web-note">Active search provider is configurable in <button class="link-btn" type="button" data-goto="settings">Settings</button> (<code>auto | ddg | bing | wikipedia | brave | tavily</code>). Optional <code>BRAVE_API_KEY</code> / <code>TAVILY_API_KEY</code> env keys. No paid key required for free providers.</div>
+                <div class="web-examples">
+                  <div class="web-note">Try asking:</div>
+                  <button class="chip web-chip" data-prompt="Search the web for the latest Node.js LTS release news and summarise top 3 results.">Latest Node.js news</button>
+                  <button class="chip web-chip" data-prompt="Search news about AI regulation in India and list the top 5 with dates and links.">AI news India</button>
+                  <button class="chip web-chip" data-prompt="Find free images of red apples and share the image URLs.">Find images</button>
+                </div>
+              </div>
+            </div>
+          </section>
 
-        <footer class="composer-wrap">
-          <form id="composer" class="composer">
-            <textarea
-              id="input"
-              rows="1"
-              placeholder="Message Max AI…  (Enter to send, Shift+Enter for new line)"
-              autocomplete="off"
-            ></textarea>
-            <button id="sendBtn" type="submit" class="send-btn" aria-label="Send">➤</button>
-          </form>
-          <div class="composer-note">Risky bash commands pause for your approval. Files stay inside the workspace.</div>
-        </footer>
+          <!-- Automations -->
+          <section id="view-automations" class="view" data-view="automations">
+            <div class="section-inner narrow">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">⏰ Automations</h2>
+                  <p class="section-sub">Scheduled prompts — cron ya every N minutes.</p>
+                </div>
+              </div>
+              <form id="automationForm" class="automation-form">
+                <input id="autoName" type="text" placeholder="Name (e.g. Daily news brief)" maxlength="80" required />
+                <input id="autoSchedule" type="text" placeholder="Schedule: every 60 minutes or 0 9 * * *" required />
+                <textarea id="autoPrompt" rows="3" placeholder="Prompt to run on schedule…" required></textarea>
+                <button class="btn btn-primary btn-sm" type="submit">+ Create automation</button>
+              </form>
+              <div id="automationsList" class="automations-list">
+                <div class="empty-hint">No automations yet.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Memory -->
+          <section id="view-memory" class="view" data-view="memory">
+            <div class="section-inner wide">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">🧠 Memory wiki</h2>
+                  <p class="section-sub">Profile, preferences aur topic notes — markdown pages jo agent yaad rakhta hai.</p>
+                </div>
+                <div class="section-actions">
+                  <button id="memoryNewBtn" class="btn btn-primary btn-sm" type="button">+ New page</button>
+                  <button id="memoryRefresh" class="btn btn-ghost btn-sm" type="button">↻ Refresh</button>
+                </div>
+              </div>
+              <div class="memory-layout">
+                <div id="memoryList" class="memory-list">
+                  <div class="empty-hint">Loading memory…</div>
+                </div>
+                <div class="memory-editor">
+                  <div class="memory-editor-head">
+                    <input id="memoryName" class="input" type="text" placeholder="page-name or topics/topic-name" aria-label="Memory page name" />
+                    <span id="memoryModeBadge" class="badge">select a page</span>
+                  </div>
+                  <textarea id="memoryContent" class="memory-textarea" rows="12" placeholder="Markdown content…" spellcheck="false"></textarea>
+                  <div class="memory-actions">
+                    <button id="memorySave" class="btn btn-primary btn-sm" type="button">💾 Save page</button>
+                    <button id="memoryDelete" class="btn btn-deny btn-sm" type="button">🗑 Delete</button>
+                    <button id="memoryPreviewToggle" class="btn btn-ghost btn-sm" type="button">👁 Preview</button>
+                  </div>
+                  <div id="memoryPreview" class="markdown-body memory-preview hidden"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Skills -->
+          <section id="view-skills" class="view" data-view="skills">
+            <div class="section-inner">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">🧩 Skills</h2>
+                  <p class="section-sub">Reusable skill instructions from <code>skills/&lt;name&gt;/SKILL.md</code> — click a card to read.</p>
+                </div>
+                <div class="section-actions">
+                  <button id="skillsRefresh" class="btn btn-ghost btn-sm" type="button">↻ Refresh</button>
+                </div>
+              </div>
+              <div id="skillsGrid" class="cards-grid">
+                <div class="empty-hint">No skills found.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Subagents -->
+          <section id="view-subagents" class="view" data-view="subagents">
+            <div class="section-inner narrow">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">🤖 Subagents</h2>
+                  <p class="section-sub">Named reusable profiles stored in <code>data/agents.json</code>.</p>
+                </div>
+              </div>
+              <form id="subagentForm" class="automation-form">
+                <input id="subName" type="text" placeholder="Profile name (e.g. researcher)" maxlength="60" required />
+                <input id="subDescription" type="text" placeholder="Short description" maxlength="200" />
+                <textarea id="subPrompt" rows="3" placeholder="System prompt / role instructions…" required></textarea>
+                <input id="subTools" type="text" placeholder="Allowed tools (comma separated, optional — e.g. web_search, read_file)" />
+                <button class="btn btn-primary btn-sm" type="submit">+ Create subagent profile</button>
+              </form>
+              <div id="subagentsList" class="cards-list">
+                <div class="empty-hint">No subagent profiles yet.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Settings -->
+          <section id="view-settings" class="view" data-view="settings">
+            <div class="section-inner narrow">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">⚙️ Settings</h2>
+                  <p class="section-sub">Safe runtime settings persisted in <code>data/settings.json</code>. Secret API keys kabhi yahan store nahi hote — woh env vars me rehte hain.</p>
+                </div>
+              </div>
+              <form id="settingsForm" class="settings-form">
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <b>Auto-approve default</b>
+                    <span>Risky tools bina approval ke chalane denge (naya chat session bhi).</span>
+                  </div>
+                  <label class="switch">
+                    <input id="setAutoApprove" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <div class="setting-row column">
+                  <div class="setting-label">
+                    <b>Security allowed targets</b>
+                    <span>Authorized pentest scope — domains comma-separated (e.g. rozhost.in, *.rozhost.in).</span>
+                  </div>
+                  <input id="setTargets" class="input" type="text" placeholder="rozhost.in, *.rozhost.in" />
+                </div>
+                <div class="setting-row column">
+                  <div class="setting-label">
+                    <b>Web search provider</b>
+                    <span>Search engine order/preference for web_search.</span>
+                  </div>
+                  <select id="setWebProvider" class="input">
+                    <option value="auto">auto</option>
+                    <option value="ddg">ddg (DuckDuckGo)</option>
+                    <option value="bing">bing</option>
+                    <option value="wikipedia">wikipedia</option>
+                    <option value="brave">brave (needs BRAVE_API_KEY)</option>
+                    <option value="tavily">tavily (needs TAVILY_API_KEY)</option>
+                  </select>
+                </div>
+                <div class="setting-row column">
+                  <div class="setting-label">
+                    <b>Model name override</b>
+                    <span>Empty = provider default. Applies to future AI calls without restart.</span>
+                  </div>
+                  <input id="setModel" class="input" type="text" placeholder="e.g. gemini-2.5-flash" />
+                </div>
+                <div class="setting-row column">
+                  <div class="setting-label">
+                    <b>Agent display name</b>
+                    <span>Shown in the UI and system prompt.</span>
+                  </div>
+                  <input id="setAgentName" class="input" type="text" placeholder="Max AI" maxlength="60" />
+                </div>
+                <div class="settings-actions">
+                  <button id="saveSettingsBtn" class="btn btn-primary" type="submit">💾 Save settings</button>
+                  <span id="settingsStatus" class="settings-status" role="status"></span>
+                </div>
+              </form>
+              <div id="settingsInfo" class="info-grid"></div>
+            </div>
+          </section>
+        </div>
+
+        <nav class="bottom-nav" aria-label="Quick navigation">
+          <button class="bottom-nav-item active" type="button" data-section="chat"><span>💬</span><small>Chat</small></button>
+          <button class="bottom-nav-item" type="button" data-section="files"><span>📁</span><small>Files</small></button>
+          <button class="bottom-nav-item" type="button" data-section="memory"><span>🧠</span><small>Memory</small></button>
+          <button class="bottom-nav-item" type="button" data-section="skills"><span>🧩</span><small>Skills</small></button>
+          <button class="bottom-nav-item" type="button" data-section="settings"><span>⚙️</span><small>Settings</small></button>
+        </nav>
       </main>
 
-      <div id="panelBackdrop" class="panel-backdrop hidden"></div>
-      <aside id="filesPanel" class="drawer hidden" aria-label="Generated files">
-        <div class="drawer-head">
-          <div>
-            <div class="drawer-title">📁 Generated files</div>
-            <div class="drawer-sub">Download or manage files in generated/</div>
+      <!-- Preview modal -->
+      <div id="previewModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+        <div class="modal-card">
+          <div class="modal-head">
+            <div class="modal-title-wrap">
+              <span id="previewIcon" class="modal-icon">📄</span>
+              <div>
+                <div id="previewTitle" class="modal-title">Preview</div>
+                <div id="previewMeta" class="modal-meta"></div>
+              </div>
+            </div>
+            <div class="modal-actions">
+              <a id="previewDownload" class="btn btn-ghost btn-sm" href="#" download>⬇ Download</a>
+              <button id="previewClose" class="icon-close" type="button" aria-label="Close preview">✕</button>
+            </div>
           </div>
-          <button id="filesClose" class="icon-close" type="button" aria-label="Close files panel">✕</button>
+          <div id="previewBody" class="modal-body"></div>
         </div>
-        <div class="drawer-actions">
-          <button id="filesRefresh" class="btn btn-ghost btn-sm" type="button">↻ Refresh</button>
-        </div>
-        <div id="filesList" class="files-list">
-          <div class="empty-hint">No generated files yet.</div>
-        </div>
-      </aside>
-
-      <aside id="webPanel" class="drawer hidden" aria-label="Web tools">
-        <div class="drawer-head">
-          <div>
-            <div class="drawer-title">🌐 Web tools</div>
-            <div class="drawer-sub">Search, news, images and clean page fetch</div>
-          </div>
-          <button id="webClose" class="icon-close" type="button" aria-label="Close web panel">✕</button>
-        </div>
-        <div class="web-help">
-          <div class="web-tool"><b>web_search</b> — automatic fallback: DuckDuckGo → Bing → Wikipedia → Brave/Tavily (if keys set). Options: <code>site</code>, <code>region</code>, <code>max_results</code> (1–10).</div>
-          <div class="web-tool"><b>web_news_search</b> — recent news via Bing News RSS / Google News RSS, with web-search fallback.</div>
-          <div class="web-tool"><b>web_image_search</b> — free images from Wikimedia Commons / Openverse.</div>
-          <div class="web-tool"><b>web_fetch</b> — clean markdown-ish page text; follows redirects, handles charsets, caps size/time and extracts PDF text.</div>
-          <div class="web-tool"><b>http_request</b> — direct GET/POST/PUT/PATCH/DELETE to public URLs (SSRF guard; non-GET needs approval).</div>
-          <div class="web-note">Server env: <code>WEB_SEARCH_PROVIDER=auto|ddg|bing|wikipedia|brave|tavily</code>, optional <code>BRAVE_API_KEY</code> / <code>TAVILY_API_KEY</code>. No paid key required for free providers.</div>
-          <div class="web-examples">
-            <div class="web-note">Try asking:</div>
-            <button class="chip web-chip" data-prompt="Search the web for the latest Node.js LTS release news and summarise top 3 results.">Latest Node.js news</button>
-            <button class="chip web-chip" data-prompt="Search news about AI regulation in India and list the top 5 with dates and links.">AI news India</button>
-            <button class="chip web-chip" data-prompt="Find free images of red apples and share the image URLs.">Find images</button>
-          </div>
-        </div>
-      </aside>
-
-      <aside id="automationsPanel" class="drawer hidden" aria-label="Automations">
-        <div class="drawer-head">
-          <div>
-            <div class="drawer-title">⏰ Automations</div>
-            <div class="drawer-sub">Scheduled prompts — cron or every N minutes</div>
-          </div>
-          <button id="autoClose" class="icon-close" type="button" aria-label="Close automations panel">✕</button>
-        </div>
-        <form id="automationForm" class="automation-form">
-          <input id="autoName" type="text" placeholder="Name (e.g. Daily news brief)" maxlength="80" required />
-          <input id="autoSchedule" type="text" placeholder="Schedule: every 60 minutes or 0 9 * * *" required />
-          <textarea id="autoPrompt" rows="3" placeholder="Prompt to run on schedule…" required></textarea>
-          <button class="btn btn-primary btn-sm" type="submit">+ Create automation</button>
-        </form>
-        <div id="automationsList" class="automations-list">
-          <div class="empty-hint">No automations yet.</div>
-        </div>
-      </aside>
+      </div>
     </div>
     <script src="/app.js"></script>
   </body>

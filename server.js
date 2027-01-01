@@ -14,8 +14,21 @@ import {
   listGeneratedFiles,
   resolveGeneratedFile,
   deleteGeneratedFile,
+  readZipEntries,
   SandboxError as FileSandboxError,
 } from './src/tools/files.js';
+import { resolveSafePath, SandboxError as PathSandboxError } from './src/tools/sandbox.js';
+import { applyRuntimeSettings, publicSettings, validateSettingsPatch, saveSettingsPatch } from './src/settings.js';
+import {
+  WikiError,
+  listMemoryPages,
+  readMemoryPage,
+  writeMemoryPage,
+  deleteMemoryPage,
+  listSkillCards,
+  readSkillFile,
+} from './src/wiki.js';
+import { SubagentProfileStore } from './src/subagent-profiles.js';
 import { AutomationStore, createScheduler, runAutomationNow, formatAutomation } from './src/automations.js';
 import {
   GoogleOAuthError,
@@ -33,6 +46,96 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_BODY_BYTES = 1024 * 1024;
+let PKG_VERSION = '1.0.0';
+try {
+  PKG_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || PKG_VERSION;
+} catch { /* ignore */ }
+
+const PREVIEW_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.markdown': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.log': 'text/plain; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.yaml': 'text/yaml; charset=utf-8',
+  '.yml': 'text/yaml; charset=utf-8',
+  '.py': 'text/x-python; charset=utf-8',
+  '.sh': 'text/x-shellscript; charset=utf-8',
+  '.ts': 'text/plain; charset=utf-8',
+  '.tsx': 'text/plain; charset=utf-8',
+  '.jsx': 'text/plain; charset=utf-8',
+  '.sql': 'text/plain; charset=utf-8',
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.zip': 'application/zip',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+const PREVIEW_BLOCKED_PREFIXES = ['.git', 'node_modules', 'data/sessions'];
+const PREVIEW_BLOCKED_FILES = new Set(['.env', 'data/settings.json', 'data/agents.json', 'data/automations.json']);
+
+function sendInlinePreview(req, res, abs, stat) {
+  const ext = path.extname(abs).toLowerCase();
+  const type = PREVIEW_TYPES[ext] || 'application/octet-stream';
+  const safeName = path.basename(abs).replace(/["\\\r\n]/g, '_');
+  const headers = {
+    'Content-Type': type,
+    'Content-Disposition': `inline; filename="${safeName}"`,
+    'Cache-Control': 'no-store',
+    'Accept-Ranges': 'bytes',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  const range = String(req.headers.range || '').trim();
+  if (range && /^bytes=\d*-\d*$/.test(range)) {
+    const [startRaw, endRaw] = range.slice(6).split('-');
+    let start = startRaw === '' ? null : Number(startRaw);
+    let end = endRaw === '' ? null : Number(endRaw);
+    if (start === null && end !== null) {
+      start = Math.max(0, stat.size - end);
+      end = stat.size - 1;
+    } else {
+      if (start === null) start = 0;
+      if (end === null || end >= stat.size) end = stat.size - 1;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= stat.size) {
+      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+      res.end();
+      return;
+    }
+    headers['Content-Range'] = `bytes ${start}-${end}/${stat.size}`;
+    headers['Content-Length'] = end - start + 1;
+    res.writeHead(206, headers);
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(abs, { start, end }).pipe(res);
+    return;
+  }
+  headers['Content-Length'] = stat.size;
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(abs).pipe(res);
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -247,6 +350,7 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
     const method = req.method || 'GET';
 
     try {
+      applyRuntimeSettings(config);
       // Production without ACCESS_TOKEN: fail closed on every route.
       if (auth.failClosed) {
         const wantsJson =
@@ -433,8 +537,37 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
             ...f,
             path: `generated/${f.name}`,
             url: `/api/files/${encodeURIComponent(f.name)}`,
+            previewUrl: `/api/preview/generated/${encodeURIComponent(f.name)}`,
+            type: path.extname(f.name).toLowerCase().replace(/^\./, ''),
           }));
           return sendJson(res, 200, { files });
+        }
+
+        // ---- Generated files metadata (ZIP entries etc.) ----
+        const fileMetaMatch = pathname.match(/^\/api\/files\/([^/]+)\/meta$/);
+        if (method === 'GET' && fileMetaMatch) {
+          const name = fileMetaMatch[1];
+          try {
+            const abs = resolveGeneratedFile(generatedDir, name);
+            const stat = fs.statSync(abs);
+            const ext = path.extname(abs).toLowerCase();
+            const meta = {
+              name: path.basename(abs),
+              size: stat.size,
+              mtime: stat.mtime.toISOString(),
+              type: ext.replace(/^\./, ''),
+              contentType: PREVIEW_TYPES[ext] || 'application/octet-stream',
+              previewUrl: `/api/preview/generated/${encodeURIComponent(path.basename(abs))}`,
+              url: `/api/files/${encodeURIComponent(path.basename(abs))}`,
+            };
+            if (ext === '.zip') meta.entries = readZipEntries(abs) || [];
+            return sendJson(res, 200, { meta });
+          } catch (err) {
+            if (err instanceof FileSandboxError) {
+              return sendJson(res, /does not exist/i.test(err.message) ? 404 : 400, { error: err.message });
+            }
+            throw err;
+          }
         }
 
         const fileMatch = pathname.match(/^\/api\/files\/(.+)$/);
@@ -563,6 +696,140 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
             result: resRun.result ?? null,
             error: resRun.error || null,
           });
+        }
+
+        // ---- Settings API (non-secret runtime settings) ----
+        if (method === 'GET' && pathname === '/api/settings') {
+          return sendJson(res, 200, { settings: publicSettings(config, { authEnabled: auth.enabled, version: PKG_VERSION }) });
+        }
+
+        if (method === 'PATCH' && pathname === '/api/settings') {
+          const body = await readJsonBody(req);
+          try {
+            const patch = validateSettingsPatch(body);
+            saveSettingsPatch(config, patch);
+            return sendJson(res, 200, { ok: true, settings: publicSettings(config, { authEnabled: auth.enabled, version: PKG_VERSION }) });
+          } catch (err) {
+            return sendJson(res, 400, { error: err?.message || 'Invalid settings.' });
+          }
+        }
+
+        // ---- Memory wiki API ----
+        if (method === 'GET' && pathname === '/api/memory') {
+          const memoryDir = config.memoryDir || path.resolve(config.workspaceRoot, 'memory');
+          return sendJson(res, 200, { pages: listMemoryPages(memoryDir) });
+        }
+
+        if (method === 'POST' && pathname === '/api/memory') {
+          const body = await readJsonBody(req);
+          const memoryDir = config.memoryDir || path.resolve(config.workspaceRoot, 'memory');
+          try {
+            const page = writeMemoryPage(memoryDir, body.name, typeof body.content === 'string' ? body.content : '', { createOnly: true });
+            return sendJson(res, 201, { ok: true, page });
+          } catch (err) {
+            if (err instanceof WikiError) return sendJson(res, err.statusCode, { error: err.message });
+            throw err;
+          }
+        }
+
+        const memoryMatch = pathname.match(/^\/api\/memory\/(.+)$/);
+        if (memoryMatch) {
+          const memoryDir = config.memoryDir || path.resolve(config.workspaceRoot, 'memory');
+          try {
+            if (method === 'GET') {
+              return sendJson(res, 200, { page: readMemoryPage(memoryDir, memoryMatch[1]) });
+            }
+            if (method === 'PUT') {
+              const body = await readJsonBody(req);
+              const page = writeMemoryPage(memoryDir, memoryMatch[1], typeof body.content === 'string' ? body.content : '');
+              return sendJson(res, 200, { ok: true, page });
+            }
+            if (method === 'DELETE') {
+              return sendJson(res, 200, deleteMemoryPage(memoryDir, memoryMatch[1]));
+            }
+          } catch (err) {
+            if (err instanceof WikiError) return sendJson(res, err.statusCode, { error: err.message });
+            throw err;
+          }
+        }
+
+        // ---- Skills API ----
+        if (method === 'GET' && pathname === '/api/skills') {
+          const skillsDir = config.skillsDir || path.resolve(config.workspaceRoot, 'skills');
+          return sendJson(res, 200, { skills: listSkillCards(skillsDir) });
+        }
+
+        const skillMatch = pathname.match(/^\/api\/skills\/([^/]+)$/);
+        if (method === 'GET' && skillMatch) {
+          const skillsDir = config.skillsDir || path.resolve(config.workspaceRoot, 'skills');
+          try {
+            return sendJson(res, 200, { skill: readSkillFile(skillsDir, skillMatch[1]) });
+          } catch (err) {
+            if (err instanceof WikiError) return sendJson(res, err.statusCode, { error: err.message });
+            throw err;
+          }
+        }
+
+        // ---- Subagent profiles API ----
+        if (method === 'GET' && pathname === '/api/subagents') {
+          const profileStore = new SubagentProfileStore(config.agentsFile || path.resolve(config.workspaceRoot, 'data', 'agents.json'));
+          return sendJson(res, 200, { profiles: profileStore.list() });
+        }
+
+        if (method === 'POST' && pathname === '/api/subagents') {
+          const body = await readJsonBody(req);
+          const profileStore = new SubagentProfileStore(config.agentsFile || path.resolve(config.workspaceRoot, 'data', 'agents.json'));
+          try {
+            const profile = profileStore.create({
+              name: body.name,
+              description: body.description,
+              systemPrompt: body.systemPrompt,
+              allowedTools: Array.isArray(body.allowedTools)
+                ? body.allowedTools
+                : typeof body.allowedTools === 'string'
+                  ? body.allowedTools.split(',').map((t) => t.trim()).filter(Boolean)
+                  : [],
+            });
+            return sendJson(res, 201, { ok: true, profile });
+          } catch (err) {
+            const status = /already exists/i.test(err?.message || '') ? 409 : 400;
+            return sendJson(res, status, { error: err?.message || 'Invalid subagent profile.' });
+          }
+        }
+
+        const subagentMatch = pathname.match(/^\/api\/subagents\/([^/]+)$/);
+        if (method === 'DELETE' && subagentMatch) {
+          const profileStore = new SubagentProfileStore(config.agentsFile || path.resolve(config.workspaceRoot, 'data', 'agents.json'));
+          const ok = profileStore.delete(subagentMatch[1]);
+          if (!ok) return sendJson(res, 404, { error: 'Subagent profile not found.' });
+          return sendJson(res, 200, { ok: true });
+        }
+
+        // ---- Inline workspace preview API (safe, read-only, within workspace) ----
+        const previewMatch = pathname.match(/^\/api\/preview\/(.+)$/);
+        if (previewMatch && (method === 'GET' || method === 'HEAD')) {
+          const rel = previewMatch[1];
+          let abs;
+          try {
+            abs = resolveSafePath(config.workspaceRoot, rel, { mustExist: true });
+          } catch (err) {
+            if (err instanceof PathSandboxError) {
+              return sendJson(res, /does not exist/i.test(err.message) ? 404 : 400, { error: err.message });
+            }
+            throw err;
+          }
+          const relPosix = path.relative(path.resolve(config.workspaceRoot), abs).split(path.sep).join('/');
+          if (
+            !relPosix ||
+            relPosix.split('/').some((seg) => seg.startsWith('.')) ||
+            PREVIEW_BLOCKED_FILES.has(relPosix) ||
+            PREVIEW_BLOCKED_PREFIXES.some((prefix) => relPosix === prefix || relPosix.startsWith(`${prefix}/`))
+          ) {
+            return sendJson(res, 403, { error: 'This file cannot be previewed.' });
+          }
+          const stat = fs.statSync(abs);
+          if (!stat.isFile()) return sendJson(res, 404, { error: 'Not a file.' });
+          return sendInlinePreview(req, res, abs, stat);
         }
 
         if (!provider || !agent) {

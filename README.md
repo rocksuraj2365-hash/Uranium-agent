@@ -13,6 +13,12 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 - **Do providers, ek interface** — Gemini (`generativelanguage.googleapis.com/v1beta/openai`) aur xAI Grok (`api.x.ai/v1`), dono OpenAI-compatible chat completions + tool calling use karte hain.
 - **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions) plus authorized security testing locked to `SECURITY_ALLOWED_TARGETS`.
 - **51 built-in tools** — bash, file tools, ZIP delivery, robust web search/news/images/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents + named profiles, automations/scheduling, and 8 scope-locked authorized security tools.
+- **Full dashboard UI** — sidebar/top nav sections: **Chat, Files, Web, Automations, Memory, Skills, Subagents, Settings** (mobile par collapsible drawer + bottom nav). Files section me grid cards, search, preview/download/delete aur rich preview modal: images (`<img>`), PDF (`<iframe>`), video/audio with Range, HTML/websites sandboxed iframe, markdown renderer, code/text, ZIP entry list (via `/api/files/<name>/meta`). Chat ke generated file cards bhi same preview modal kholte hain.
+- **Runtime settings** — `GET/PATCH /api/settings` safe non-secret settings `data/settings.json` me persist karta hai (`autoApprove`, `securityAllowedTargets`, `webSearchProvider`, `modelOverride`, `agentName`). Secret API keys kabhi expose ya accept nahi hote; settings request time par config/tools/provider me apply hote hain (restart ki zaroorat nahi).
+- **Memory wiki UI + API** — `GET/POST /api/memory`, `GET/PUT/DELETE /api/memory/<name>` (safe `.md` names, path traversal blocked). Dashboard me pages list, markdown editor, live preview, create/delete.
+- **Skills browser** — `GET /api/skills` (frontmatter name/description), `GET /api/skills/<name>` — cards click karke `SKILL.md` markdown view karo.
+- **Subagent profiles UI + API** — `GET/POST /api/subagents`, `DELETE /api/subagents/<name>` (`data/agents.json`).
+- **File preview API** — `GET /api/preview/<path>` workspace ke andar safe files inline serve karta hai correct `Content-Type` + `Content-Disposition: inline` ke saath, video/audio ke liye HTTP Range (206) support, aur `.env`/settings/sessions/dotfiles blocked.
 - **File delivery + ZIP** — `create_zip` selected files/folders (ya poora workspace) ko zero-dependency ZIP me `generated/<name>.zip` par save karta hai. Generated files UI me downloadable cards aur Files panel se download/delete ho sakte hain (`GET /api/files`, `GET /api/files/<name>`, `DELETE /api/files/<name>`).
 - **Automations / scheduling** — persistent scheduled prompts (`data/automations.json`), cron 5-field ya `every N minutes`. In-process scheduler (server ke saath, every 30s) due automations ko `agent.run` se chalata hai aur JSONL log `data/automation-runs.log` me likhta hai. Tools + HTTP API + UI Automations panel.
 - **Memory wiki** — `memory/profile.md`, `memory/preferences.md`, `memory/topics/<name>.md` + legacy `memory/*.md`.
@@ -159,9 +165,15 @@ docker run --rm -p 3000:3000 --env-file .env -e HOST=0.0.0.0 max-ai
 ### 📁 Files, Automations & Subagent profiles
 
 **Files API**
-- `GET /api/files` — `generated/` ki files (`name`, `size`, `mtime`, `path`, `url`)
+- `GET /api/files` — `generated/` ki files (`name`, `size`, `mtime`, `path`, `url`, `previewUrl`, `type`)
 - `GET /api/files/<name>` — file download (`Content-Disposition: attachment`), safe path check (traversal blocked)
+- `GET /api/files/<name>/meta` — file metadata + ZIP entry list (best-effort central directory parser)
 - `DELETE /api/files/<name>` — generated file delete
+- `GET /api/preview/<path>` — workspace file inline preview (images, PDF, HTML, markdown, code/text, video/audio with Range; `.env`, `data/settings.json`, sessions, dotfiles blocked)
+- `GET/PATCH /api/settings` — non-secret runtime settings persisted in `data/settings.json`
+- `GET/POST /api/memory`, `GET/PUT/DELETE /api/memory/<name>` — memory wiki pages
+- `GET /api/skills`, `GET /api/skills/<name>` — skills list + SKILL.md content
+- `GET/POST /api/subagents`, `DELETE /api/subagents/<name>` — subagent profiles
 - UI me chat tool results ke neeche downloadable file cards + topbar **Files** panel.
 
 **Automations API**
@@ -251,14 +263,16 @@ Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short descript
 | `WEB_SEARCH_PROVIDER` | `auto` (default), `ddg`, `bing`, `wikipedia`, `brave` ya `tavily` |
 | `WEB_SEARCH_REGION` | Optional search/news region hint (e.g. `en-IN`, `en-US`) |
 | `BRAVE_API_KEY` / `TAVILY_API_KEY` | Optional search keys (free DDG → Bing → Wikipedia fallback works without keys) |
-| `SECURITY_ALLOWED_TARGETS` | Comma-separated authorized domains/wildcards (default `rozhost.in,*.rozhost.in`) |
+| `SECURITY_ALLOWED_TARGETS` | Comma-separated authorized domains/wildcards (default `rozhost.in,*.rozhost.in`); runtime override via Settings |
+| `AGENT_NAME` | Optional agent display name (default `Max AI`); runtime override via Settings |
+| `SETTINGS_FILE` | Optional settings file path (default `data/settings.json`) |
 | `PORT`, `HOST` | Server bind settings |
 
 `GITHUB_TOKEN` na ho to `github_list_repos` / `github_write_file` clear error dete hain, lekin public repo reads/commits anonymous kaam karte hain (rate-limited). `generate_image` / `text_to_speech` ke liye `GEMINI_API_KEY` chahiye; Grok-only setup me clear error aata hai. Agar ek Gemini image/TTS model unavailable ya quota-limited ho, tool fallback model names try karta hai.
 
 ### 🌐 Web tools
 
-- **Web panel** UI topbar me **Web** button ke andar sab web tools, options aur example prompts documented hain.
+- **Web section** dashboard sidebar me **Web** section ke andar sab web tools, options aur example prompts documented hain.
 - `web_search` free chain: DuckDuckGo HTML/Lite (browser headers, POST+GET) → Bing HTML → Wikipedia API; agar `BRAVE_API_KEY` / `TAVILY_API_KEY` set hain to pehle paid provider try hota hai aur fail hone par free chain par fallback hota hai. `WEB_SEARCH_PROVIDER=auto|ddg|bing|wikipedia|brave|tavily` se force kar sakte ho.
 - `web_search` options: `site` (site: filter), `region` (e.g. `en-IN`), `max_results` / `count` (1–10).
 - `web_news_search`: Bing News RSS → Google News RSS → general web fallback.
@@ -281,7 +295,7 @@ npm test
 node --check server.js
 ```
 
-Tests mock provider use karte hain — koi API key nahi chahiye. 119 tests cover memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS fallback, web search provider fallback/news/images/web_fetch PDF+charset+redirects, prompt, branding, ZIP/file delivery + files API, automation cron/store/scheduler, subagent profiles, aur full SSE approve/deny approval cycles (single-flight, pending clear).
+Tests mock provider use karte hain — koi API key nahi chahiye. 133 tests cover memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS fallback, web search provider fallback/news/images/web_fetch PDF+charset+redirects, prompt, branding, ZIP/file delivery + files API, settings GET/PATCH persistence + secret rejection, memory/skills/subagents APIs, preview content-type/Range/traversal blocking, automation cron/store/scheduler, subagent profiles, aur full SSE approve/deny approval cycles (single-flight, pending clear).
 
 ---
 
@@ -296,6 +310,8 @@ src/subagent-profiles.js # named reusable subagent profiles store
 src/prompt.js          # Max AI system prompt
 src/provider.js        # Gemini/Grok OpenAI-compatible client
 src/config.js          # env config
+src/settings.js        # runtime settings store + validation (data/settings.json)
+src/wiki.js            # memory wiki + skills browser helpers
 src/sessions.js        # JSON session store
 src/tools/             # tool registry + implementations (files.js = ZIP delivery, automations.js, subagents.js, security.js)
 Dockerfile             # Debian bookworm + Node 20 + pentest CLIs

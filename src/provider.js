@@ -175,7 +175,8 @@ export function createProvider(config, { fetchImpl = globalThis.fetch } = {}) {
 
   async function complete(messages, { tools = [], signal, onDelta, stream = config.stream } = {}) {
     const url = `${baseUrl}/chat/completions`;
-    const payload = buildPayload({ model, messages, tools, stream });
+    const activeModel = config.provider?.model || model;
+    const payload = buildPayload({ model: activeModel, messages, tools, stream });
     let lastError;
 
     for (let attempt = 0; attempt <= config.maxRetries; attempt++) {
