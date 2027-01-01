@@ -62,6 +62,14 @@ export function editFile(root, { path: relPath, old_text, new_text, replace_all 
   return `Edited ${toRelative(root, abs)} (${count} replacement${count === 1 ? '' : 's'}).`;
 }
 
+export function deleteFile(root, { path: relPath } = {}) {
+  const abs = resolveSafePath(root, relPath, { mustExist: true });
+  const stat = fs.lstatSync(abs);
+  if (stat.isDirectory()) throw new Error('delete_file only deletes files, not directories.');
+  fs.unlinkSync(abs);
+  return `Deleted ${toRelative(root, abs)}.`;
+}
+
 export function listDir(root, { path: relPath } = {}) {
   const abs = resolveSafePath(root, relPath ?? '.', { mustExist: true });
   const stat = fs.statSync(abs);

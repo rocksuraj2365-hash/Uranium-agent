@@ -1,44 +1,43 @@
-# ⚡ Uranium Agent
+# ⚡ Max AI
 
-**Apna khud ka personal AI agent — apni Gemini ya xAI Grok API key ke saath.**  
-Chat UI + CLI, tool-calling loop, bash, file tools, web search/fetch, memory files, subagents aur risky actions ke liye approval guard — sab kuch ek chhote self-hosted Node.js app me. Zero runtime dependencies (sirf Node.js built-ins).
+**Apna khud ka personal AI agent — apni Gemini ya xAI Grok API key ke saath.**
+Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech, GitHub tools, subagents aur risky actions ke liye approval guard — sab kuch ek chhote self-hosted Node.js app me. Zero runtime dependencies (sirf Node.js built-ins).
 
 > Inspired by CREAO's Reo. Built for people who want their own agent harness on their own machine with their own API key.
+> Repo name aur env var names compatibility ke liye waise hi rakhe gaye hain.
 
 ---
 
 ## ✨ Features
 
 - **Do providers, ek interface** — Gemini (`generativelanguage.googleapis.com/v1beta/openai`) aur xAI Grok (`api.x.ai/v1`), dono OpenAI-compatible chat completions + tool calling use karte hain.
-- **Streaming + non-streaming** — `STREAM=1` se CLI me live tokens.
-- **Timeouts + retries** — 429/5xx/network errors par exponential backoff, clear error messages (401 = key galat, 429 = quota, etc.).
-- **13 local tools** — `bash`, `read_file`, `write_file`, `edit_file`, `list_dir`, `grep`, `find`, `web_search`, `web_fetch`, `remember`, `recall`, `spawn_subagent`, `generate_image` (optional).
-- **Approval guard** — risky bash commands (delete, write, `git push`, `curl | sh`, etc.) pause aur user se permission maangte hain. `AUTO_APPROVE=1` se bypass (not recommended).
-- **Workspace sandbox** — har file tool sirf `WORKSPACE_ROOT` ke andar kaam karta hai. `../`, absolute paths aur symlink escapes block hote hain.
-- **Memory files** — `./memory/*.md` me facts save/recall hote hain (plain markdown, khud bhi edit kar sakte ho).
-- **Subagents** — `spawn_subagent` ek child agent chalata hai apne prompt ke saath; child ke paas file/web/memory tools hote hain lekin risky bash aur nested subagents nahi.
-- **Sessions** — `./data/sessions/<id>.json` me persist hote hain, pending approval bhi — server restart ke baad bhi resume hota hai.
-- **Web UI** — dark, responsive, mobile-friendly chat page: session list, tool-call cards, approval buttons, aur **live animated progress** (thinking status, running tool cards with spinner → check/error, collapsible result summary) SSE ke through real time update hota hai.
+- **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions).
+- **31 built-in tools** — bash, file tools, web search/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents.
+- **Memory wiki** — `memory/profile.md`, `memory/preferences.md`, `memory/topics/<name>.md` + legacy `memory/*.md`.
+- **Skills** — `./skills/<name>/SKILL.md` playbooks (`list_skills`, `load_skill`); 3 example skills shipped: `pdf-report`, `code-review`, `research-brief`.
+- **Approval guard** — risky bash commands, GitHub writes aur non-GET `http_request` pause hokar user se permission maangte hain. `AUTO_APPROVE=1` se bypass (not recommended). Har tool call SSE par `tool_start` / `tool_end` events deta hai.
+- **Workspace sandbox** — har file tool sirf `WORKSPACE_ROOT` ke andar kaam karta hai. `../`, absolute paths aur symlink escapes block hote hain. Network tools localhost/private IPs block karte hain (SSRF guard).
+- **Subagents** — `spawn_subagent` ek ya parallel me up to 4 child agents chala sakta hai, har ek ke liye optional restricted tool allowlist ke saath. Child risky tools use nahi kar sakta aur nested subagents nahi bana sakta.
+- **Sessions** — `./data/sessions/<id>.json` me persist hote hain, pending approval aur todo list bhi — server restart ke baad bhi resume hota hai.
+- **Web UI** — dark, responsive, mobile-friendly chat page: session list, tool-call cards, approval buttons, aur live animated progress SSE ke through.
 - **CLI** — one-shot `node cli.js "prompt"` ya interactive mode.
-- **Tests** — `npm test` (78 tests, mock provider, koi API key nahi chahiye).
+- **Tests** — `npm test` (mock provider, koi API key nahi chahiye).
 
 ---
 
 ## 🚀 Quick Start
 
-**Requirement:** Node.js **>= 20** (Node 20/22/24 sab chalega). Koi `npm install` ki zaroorat nahi kyunki zero dependencies hain, lekin `npm install` safe hai.
+**Requirement:** Node.js **>= 20** (Node 20/22/24 sab chalega). Zero runtime dependencies hain, lekin `npm install` safe hai.
 
 ```bash
-git clone https://github.com/rocksuraj2365-hash/uranium-agent.git
-cd uranium-agent
+git clone https://github.com/rocksuraj2365-hash/Uranium-agent.git
+cd Uranium-agent
 
 cp .env.example .env
 # .env kholo aur ek key daalo:
 #   GEMINI_API_KEY=...      (https://aistudio.google.com/apikey se free milti hai)
 #   ya GROK_API_KEY=...     (https://console.x.ai se)
 ```
-
-Bas! Ab ya CLI chalao ya web UI:
 
 ```bash
 # CLI (one-shot)
@@ -58,6 +57,8 @@ node server.js
 AI_PROVIDER=gemini
 GEMINI_API_KEY=AIza...your-key
 GEMINI_MODEL=gemini-3.5-flash-lite
+IMAGE_MODEL=gemini-2.5-flash-image
+TTS_MODEL=gemini-2.5-flash-preview-tts
 ```
 
 ### Grok (xAI) example
@@ -82,218 +83,141 @@ GROK_MODEL=grok-4
 | `read_file` | File padho line numbers ke saath (offset/limit) | ❌ |
 | `write_file` | Nayi file banao ya overwrite karo (parent dirs auto) | ❌ |
 | `edit_file` | Exact `old_text` → `new_text` replace (unique match ya `replace_all`) | ❌ |
+| `delete_file` | Workspace me ek file delete karo (directories nahi) | ✅ |
 | `list_dir` | Directory listing with sizes | ❌ |
 | `grep` | Regex content search (glob filter, ignore_case, max_results) | ❌ |
 | `find` | Glob se files dhoondo (`**/*.js` etc.) | ❌ |
 | `web_search` | Tavily key → Brave key → free DuckDuckGo HTML (no paid key needed) | ❌ |
-| `web_fetch` | Public page fetch karke readable markdown-ish text (localhost/private IP blocked) | ❌ |
-| `remember` | Fact ko `./memory/facts.md` (ya custom file) me save karo | ❌ |
-| `recall` | Memory files me keywords se search karo | ❌ |
-| `spawn_subagent` | Child agent ko focused task do, uska final answer wapas lo | ❌ (child me risky bash denied) |
-| `generate_image` | Optional: xAI Grok image generation (`ENABLE_IMAGE_TOOL=1`), warna skip notice | ❌ |
+| `web_fetch` | Public page fetch karke readable markdown-ish text (links, headings, lists, tables) | ❌ |
+| `http_request` | Direct HTTP GET/POST/PUT/PATCH/DELETE; SSRF guard + redirect validation | ✅ non-GET par |
+| `remember` | Legacy: fact ko `./memory/facts.md` (ya custom file) me save karo | ❌ |
+| `recall` | Legacy memory files me keywords se search karo | ❌ |
+| `remember_fact` | Memory wiki me `memory/topics/<topic>.md` par dated note save karo | ❌ |
+| `recall_facts` | Poori memory wiki (profile/preferences/topics/notes) me search | ❌ |
+| `update_profile` | `memory/profile.md`, `memory/preferences.md` ya topic page update/replace | ❌ |
+| `read_memory_index` | Memory wiki ka index (files, note counts, last update) | ❌ |
+| `todo_write` | Session plan checklist save/replace karo | ❌ |
+| `todo_read` | Current session plan padho | ❌ |
+| `generate_image` | Gemini image model se image banao, `generated/` me save | ❌ |
+| `text_to_speech` | Gemini TTS se audio (WAV/MP3) banao, `generated/` me save | ❌ |
+| `create_document` | Valid PDF / DOCX / XLSX / MD file `generated/` me banao | ❌ |
+| `read_pdf` | Workspace PDF se text extract karo | ❌ |
+| `extract_text` | PDF ya text/markdown/JSON file se text nikalo | ❌ |
+| `list_skills` | `./skills` ke available skills list karo | ❌ |
+| `load_skill` | Skill ka poora `SKILL.md` load karo | ❌ |
+| `github_list_repos` | `GITHUB_TOKEN` ke accessible repos list karo | ❌ |
+| `github_read_file` | Repo se file padho ya directory list karo | ❌ |
+| `github_write_file` | Repo me file create/update karo (API commit) | ✅ |
+| `github_list_commits` | Repo ke recent commits list karo | ❌ |
+| `spawn_subagent` | 1 ya parallel up to 4 child agents (optional per-child tool allowlist) | ❌ (child me risky tools denied) |
 
 ### Approval guard kaise kaam karta hai
 
-`bash` command risky hai agar usme delete/write/state-change ho — jaise `rm`, `mv`, `cp`, `chmod`, `sudo`, `git push`, `git reset`, `npm publish`, `curl ... | sh`, `>` / `>>` file redirect, `tee`, `touch`, `mkdir`, `sed -i`, `kill`, `shutdown`, etc. (`2>&1` aur `> /dev/null` harmless maane jaate hain.)
+`bash` command risky hai agar usme delete/write/state-change ho — jaise `rm`, `mv`, `cp`, `chmod`, `sudo`, `git push`, `git reset`, `npm publish`, `curl ... | sh`, `>` / `>>` file redirect, `tee`, `touch`, `mkdir`, `sed -i`, `kill`, `shutdown`, etc. (`2>&1` aur `> /dev/null` harmless maane jaate hain.) `github_write_file` aur `http_request` ke non-GET methods bhi approval maangte hain.
 
-Risky command aane par agent **ruk jaata hai** (kuch execute nahi hota) aur approval maangta hai:
+Risky action aane par agent **ruk jaata hai** (kuch execute nahi hota), session me pending approval save hota hai, aur UI/SSE par `approval_required` event jaata hai. Aap approve ya deny karte ho, phir agent wahi se continue karta hai. Deny karne par agent us action ko retry nahi karta.
 
-- **CLI:** `Run this? [y/N]`
-- **Web UI:** approval card with **✓ Approve & run** / **✕ Deny** buttons
-- **API:** response me `status: "pending_approval"` + `approval` object; phir `POST /api/approve` with `{ sessionId, approvalId, approved }`
-
-Deny karne par model ko bataya jaata hai "user denied", aur wo aage badh jaata hai. `AUTO_APPROVE=1` sirf local trusted use ke liye hai.
+`AUTO_APPROVE=1` sab approvals bypass kar deta hai — sirf trusted local use ke liye.
 
 ---
 
-## 🖥️ CLI
+## 🧠 Memory wiki
 
-```bash
-node cli.js "prompt"                 # one-shot, nayi session
-node cli.js -s <sessionId> "prompt"  # saved session continue karo
-node cli.js                          # interactive chat
-node cli.js --help
+`memory/` folder me plain markdown:
+
+```
+memory/
+  profile.md          # user identity, role, timezone, projects
+  preferences.md      # language, tone, reply style
+  topics/
+    projects.md
+    goals.md
+  facts.md            # legacy remember tool
 ```
 
-Interactive commands: `/new`, `/sessions`, `/session <id>`, `/history`, `/help`, `/exit`.
+- `remember_fact` → `topics/<topic>.md` (default `general`)
+- `update_profile` → `profile.md` / `preferences.md` / `topics/<name>.md` (append ya replace)
+- `recall_facts` → sabhi memory files me keyword search
+- `read_memory_index` → index overview
 
-Streaming on karne ke liye `.env` me `STREAM=1` ya `node cli.js --stream "prompt"`.
+Files gitignored hain (except `memory/README.md`) taaki personal data commit na ho.
 
 ---
 
-## 🌐 Web UI + API
+## 🎯 Skills
 
-```bash
-node server.js
-# default: http://127.0.0.1:3000
-```
+`./skills/<name>/SKILL.md` me instruction playbooks rakho. Agent task match hone par `list_skills` → `load_skill` call karta hai aur skill follow karta hai.
 
-Default bind `127.0.0.1` hai (sirf local). Bahar expose karna ho to `HOST=0.0.0.0` + `ACCESS_TOKEN=<random-secret>` set karo. Browser me `/login` par token daalo (30-day HttpOnly signed cookie milta hai) aur header me **Logout** button aa jayega. Scripts/CLI `/api/*` calls me `Authorization: Bearer <ACCESS_TOKEN>` bhej sakte hain (legacy `x-agent-token` bhi chalta hai). `GET /health`, `GET /login`, `POST /api/login`, `POST /api/logout`, `/auth/google*` aur `/styles.css` public hain; baaki sab routes protected hain.
+Shipped examples:
+- `skills/pdf-report/SKILL.md` — research/notes se clean PDF report
+- `skills/code-review/SKILL.md` — structured code review (bugs, security, tests)
+- `skills/research-brief/SKILL.md` — source-backed research brief
 
-**Google OAuth (optional):** `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set karo (Google Cloud Console me OAuth Web Client banao aur redirect URI `https://<host>/auth/google/callback` add karo). `/login` par **Sign in with Google** button aa jayega; sirf `ALLOWED_EMAILS` (comma-separated, default `rocksuraj2365@gmail.com`) wale accounts allowed hain. `GOOGLE_REDIRECT_URI` optional hai (default `https://<request host>/auth/google/callback`). Login state CSRF ke liye 10-min HttpOnly cookie me rehta hai; id_token Google tokeninfo se verify hota hai (`aud`, `email_verified`) aur same signed session cookie set hoti hai.
-
-Production me (`NODE_ENV=production` ya Render) `ACCESS_TOKEN` **ya** `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` me se koi bhi configured na ho to app **fail closed** karta hai — har route 503 deta hai. Locally bina auth ke app chalta hai (warning log hoti hai) — public internet par bina auth ke mat kholo, bash tool ke paas shell access hai.
-
-### Endpoints
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/health` | `{ ok, provider, model, providerError, autoApprove, workspace, uptimeSeconds }` |
-| `GET` | `/api/sessions` | Session summaries (newest first) |
-| `POST` | `/api/sessions` | Nayi empty session banao |
-| `GET` | `/api/sessions/:id` | Full session with messages + pending approval |
-| `DELETE` | `/api/sessions/:id` | Session delete karo |
-| `POST` | `/api/chat` | `{ sessionId?, message }` → `{ sessionId, status, reply, approval, messages, title }`; `Accept: text/event-stream` ya `stream: true` se SSE events |
-| `POST` | `/api/approve` | `{ sessionId, approvalId, approved }` → chat jaisa response; SSE bhi supported |
-| `GET` | `/login` | Login page (public) |
-| `POST` | `/api/login` | `{ token }` → sets 30-day HttpOnly signed cookie (rate-limited: 10 attempts / IP / 10 min) |
-| `POST` | `/api/logout` | Clears auth cookie |
-| `GET` | `/auth/google` | Starts Google OAuth consent (state cookie + redirect) |
-| `GET` | `/auth/google/callback` | Validates state + code, checks allowlist, sets session cookie |
-
-`status` values: `done`, `pending_approval`, `max_iterations`.
-
-**Live SSE streaming:** `POST /api/chat` (aur `/api/approve`) par header `Accept: text/event-stream` bhejo (ya body me `stream: true`). Server `data: {...}\n\n` JSON events bhejta hai: `status`, `tool_start` (`{ name, args }` — args truncated/redacted), `tool_end` (`{ name, ok, summary }`), `approval_required`, `done` (full JSON response payload) aur `error`. Bina SSE header ke purana JSON response waisa hi milta hai. UI in events ko live activity bubble aur animated tool cards me dikhata hai.
-
-Example:
-
-```bash
-curl -s http://localhost:3000/api/chat \
-  -H 'Authorization: Bearer <ACCESS_TOKEN>' \
-  -H 'Content-Type: application/json' \
-  -d '{"message":"List the files in this workspace"}'
-```
+Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short description + steps). `SKILLS_DIR` se folder override kar sakte ho.
 
 ---
 
-## ⚙️ Configuration (`.env`)
+## 🔐 Environment variables
 
-| Variable | Default | Description |
-|---|---|---|
-| `AI_PROVIDER` | auto | `gemini` ya `grok` |
-| `GEMINI_API_KEY` | — | Google AI Studio key |
-| `GROK_API_KEY` | — | xAI key |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model name |
-| `GROK_MODEL` | `grok-4` | Grok model name (e.g. `grok-3`) |
-| `GEMINI_BASE_URL` / `GROK_BASE_URL` | official URLs | Override only if needed |
-| `STREAM` | `0` | `1` = stream assistant text |
-| `REQUEST_TIMEOUT_MS` | `90000` | Per-request timeout |
-| `MAX_RETRIES` | `2` | Retries on 429/5xx/network errors |
-| `WORKSPACE_ROOT` | cwd | Sandbox root for all file/bash tools |
-| `MAX_ITERATIONS` | `12` | Max agent loop steps per turn |
-| `MAX_TOOL_OUTPUT` | `8000` | Tool result truncation (chars) |
-| `MAX_CONTEXT_CHARS` | `120000` | Old turns trim threshold |
-| `AUTO_APPROVE` | `0` | `1` = risky bash bina approval (⚠️) |
-| `PORT` / `HOST` | `3000` / `127.0.0.1` | Server bind |
-| `ACCESS_TOKEN` | empty | Auth token for UI + API. Production needs this OR Google OAuth. Generate with `openssl rand -hex 32`. |
-| `AGENT_TOKEN` | empty | Legacy alias for `ACCESS_TOKEN` (still accepted) |
-| `GOOGLE_CLIENT_ID` | empty | Google OAuth Web Client ID (enables Google sign-in with secret) |
-| `GOOGLE_CLIENT_SECRET` | empty | Google OAuth Web Client secret |
-| `GOOGLE_REDIRECT_URI` | `https://<host>/auth/google/callback` | Optional OAuth redirect URI override |
-| `ALLOWED_EMAILS` | `rocksuraj2365@gmail.com` | Comma-separated Google email allowlist |
-| `BRAVE_API_KEY` / `TAVILY_API_KEY` | empty | Optional better web search |
-| `ENABLE_IMAGE_TOOL` | `0` | `1` = Grok image generation tool |
+| Variable | Purpose |
+|---|---|
+| `AI_PROVIDER` | `gemini` ya `grok` (khali = auto) |
+| `GEMINI_API_KEY` / `GROK_API_KEY` | Provider API keys |
+| `GEMINI_MODEL` / `GROK_MODEL` | Chat model names |
+| `IMAGE_MODEL` | Gemini image model (default `gemini-2.5-flash-image`) |
+| `TTS_MODEL` | Gemini TTS model (default `gemini-2.5-flash-preview-tts`) |
+| `GITHUB_TOKEN` | Optional; GitHub tools enable karta hai |
+| `WORKSPACE_ROOT` | Sandbox root (default current dir) |
+| `GENERATED_DIR` / `MEMORY_DIR` / `SKILLS_DIR` | Optional folder overrides |
+| `AUTO_APPROVE` | `1` = approvals bypass (not recommended) |
+| `MAX_ITERATIONS`, `MAX_TOOL_OUTPUT`, `MAX_CONTEXT_CHARS` | Agent loop limits |
+| `ACCESS_TOKEN` / `AGENT_TOKEN` | Web UI/API auth token |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional Google OAuth login |
+| `AUTH_DISABLED` | `1` = disable auth (only if you know what you're doing) |
+| `BRAVE_API_KEY` / `TAVILY_API_KEY` | Optional search keys (DuckDuckGo free fallback) |
+| `PORT`, `HOST` | Server bind settings |
+
+`GITHUB_TOKEN` na ho to GitHub tools clear error return karte hain. `generate_image` / `text_to_speech` ke liye `GEMINI_API_KEY` chahiye; Grok-only setup me clear error aata hai.
+
+---
+
+## 🖥️ Deployment
+
+Render/Vercel par manual deploy ho sakta hai, lekin **repo me automatic deploy config nahi hai**. Deploy karne se pehle `.env`/dashboard me keys aur `ACCESS_TOKEN` set karo. Production me auth ke bina app fail-closed rehta hai (jab tak `AUTH_DISABLED=1` explicitly set na ho).
 
 ---
 
 ## 🧪 Tests
 
 ```bash
-npm test          # 78 tests, mock provider — koi API key nahi chahiye
-npm run check     # node --check on cli.js + server.js
+npm install
+npm test
+node --check server.js
 ```
 
-Kya cover hota hai:
-
-- **Provider** — auto-select, payload building, headers, SSE stream assembly, retry on 429, no retry on 401, friendly errors, `.env` parsing.
-- **Tools** — schema validation, sandbox path checks (including symlink escape), file tools, bash risk classification, timeout/output cap, env secret stripping, memory, HTML→text, DuckDuckGo parsing, web fetch/search.
-- **Agent** — text reply, tool loop, approval pause/deny/approve, multiple tool calls + multiple approvals, `AUTO_APPROVE`, subagent (including blocked risky bash), max iterations, malformed args, provider errors, context trimming, `onEvent` progress events + secret-safe tool previews.
-- **Sessions** — CRUD, persistence, invalid ids.
-- **Server** — `/health`, static UI, chat/sessions/approve endpoints, SSE event sequence (status/tool_start/tool_end/done + approval resume) with auth, non-stream JSON, missing-provider 503.
-- **Auth** — no token → 401/redirect, login wrong/right, signed cookie auth, bearer auth, `/health` public, logout, login rate limit (429), production fail-closed 503.
-- **Google OAuth** — consent redirect + state cookie, callback CSRF state rejection, code exchange + tokeninfo verification, allowlist accept/reject, email_verified/aud checks, Google-only production mode.
-
-Real API ke saath manual smoke test ke liye `.env` me apni key daalo aur chalao:
-
-```bash
-node cli.js "Say hi in Hinglish and list the files here using the bash tool"
-```
+Tests mock provider use karte hain — koi API key nahi chahiye. New tools (memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS, prompt, branding) sab cover hain.
 
 ---
 
-## 📁 Project Structure
+## 📁 Project layout
 
 ```
-uranium-agent/
-├── cli.js                 # CLI entry (one-shot + interactive)
-├── server.js              # HTTP server + JSON API + static UI
-├── package.json
-├── .env.example
-├── .gitignore
-├── README.md
-├── LICENSE
-├── public/
-│   ├── index.html         # chat page
-│   ├── login.html         # login page
-│   ├── styles.css         # dark responsive theme
-│   └── app.js             # UI logic (no framework)
-├── src/
-│   ├── agent.js           # agent loop, approval pause/resume, subagents
-│   ├── auth.js            # signed cookie sessions, bearer auth, login rate limit
-│   ├── google-oauth.js    # Google OAuth consent, token exchange, id_token verification
-│   ├── config.js          # env -> config, provider auto-select
-│   ├── env.js             # tiny .env parser
-│   ├── prompt.js          # system prompt
-│   ├── provider.js        # OpenAI-compatible client (Gemini/Grok), SSE, retries
-│   ├── sessions.js        # JSON session store
-│   └── tools/
-│       ├── index.js       # tool schemas + registry + approval rules
-│       ├── bash.js        # shell exec, risk classifier, timeout, output cap
-│       ├── fs-tools.js    # read/write/edit/list/grep/find
-│       ├── sandbox.js     # workspace path checks + glob
-│       ├── web.js         # web_search + web_fetch + HTML->text
-│       ├── memory.js      # remember/recall in ./memory/*.md
-│       └── image.js       # optional generate_image
-├── memory/
-│   └── README.md
-├── data/                  # sessions/ created at runtime (gitignored)
-└── test/
-    ├── helpers.js
-    ├── provider.test.js
-    ├── tools.test.js
-    ├── agent.test.js
-    ├── sessions.test.js
-    ├── auth.test.js
-    ├── google-auth.test.js
-    └── server.test.js
+server.js              # HTTP server + SSE + auth
+cli.js                 # CLI
+src/agent.js           # agent loop, approvals, subagents
+src/prompt.js          # Max AI system prompt
+src/provider.js        # Gemini/Grok OpenAI-compatible client
+src/config.js          # env config
+src/sessions.js        # JSON session store
+src/tools/             # tool registry + implementations
+skills/                # example SKILL.md playbooks
+public/                # chat UI + login page
+memory/                # memory wiki (gitignored content)
+test/                  # node --test suites
 ```
-
----
-
-## 🔒 Safety Notes
-
-- **Sandbox:** file tools `WORKSPACE_ROOT` ke bahar nahi ja sakte (`..`, absolute path, symlink escape sab rejected). `bash` ka `cwd` bhi sandboxed hai, lekin **shell command khud** workspace ke bahar bhi files touch kar sakti hai agar user approve kar de — isliye approval guard important hai.
-- **Approval:** destructive/write commands bina approval ke nahi chalte (jab tak `AUTO_APPROVE=1` na ho).
-- **Secrets:** `.env` gitignored; app keys log nahi karta; bash child env se secret-looking variables strip hote hain.
-- **Web fetch:** sirf `http/https` public hosts; localhost aur private IP ranges blocked (basic SSRF guard).
-- **Output caps:** bash output, tool results, web pages, context — sab limited hain.
-- **Auth:** `ACCESS_TOKEN` ya Google OAuth (`GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`) set karo (production me ek mandatory — warna 503 fail closed). Browser `/login` se signed HttpOnly cookie (30 days), API scripts `Authorization: Bearer <ACCESS_TOKEN>`. Login 10 attempts / IP / 10 min tak limited hai. Google login sirf `ALLOWED_EMAILS` wale accounts ke liye hai.
-- **Limits:** ye ek single-user personal agent hai, multi-user hardened server nahi. Public deploy par `ACCESS_TOKEN` + HTTPS (Render) use karo, aur `AUTO_APPROVE=1` kabhi public par mat chalao.
-
----
-
-## 🚧 Not Included (yet)
-
-- Voice / image input, TTS
-- Built-in scheduler / cron runs
-- MCP (Model Context Protocol) client
-- Vector embeddings / semantic memory search (abhi keyword search hai)
-- Native Gemini-only features (grounding, file upload) — sirf OpenAI-compatible layer use hoti hai
-- Docker image / one-click deploy config
-- Per-user accounts in web UI (single-user + shared `ACCESS_TOKEN`)
 
 ---
 
 ## 📄 License
 
-MIT — see [LICENSE](LICENSE).
+MIT

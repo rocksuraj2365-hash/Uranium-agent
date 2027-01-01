@@ -52,7 +52,7 @@ test('agent sends system prompt + tools and executes a read_file tool call', asy
 
   const first = provider.calls[0];
   assert.equal(first.messages[0].role, 'system');
-  assert.match(first.messages[0].content, /Uranium/);
+  assert.match(first.messages[0].content, /Max AI/);
   assert.match(first.messages[0].content, new RegExp(root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.ok(first.tools.some((t) => t.function.name === 'bash'));
 

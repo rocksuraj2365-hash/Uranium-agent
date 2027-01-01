@@ -49,7 +49,7 @@ test('server: /health and static UI', async () => {
     const page = await fetch(`${base}/`);
     assert.equal(page.status, 200);
     const html = await page.text();
-    assert.match(html, /Uranium Agent/);
+    assert.match(html, /Max AI/);
     assert.match(html, /id="messages"/);
 
     const js = await fetch(`${base}/app.js`);

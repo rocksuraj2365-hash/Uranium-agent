@@ -1,4 +1,4 @@
-/* Uranium Agent web UI — no framework, no build step. */
+/* Max AI web UI — no framework, no build step. */
 (() => {
   'use strict';
 
@@ -612,7 +612,7 @@
     if (state.pendingApproval) {
       els.input.placeholder = 'Approve or deny the pending action first…';
     } else {
-      els.input.placeholder = 'Message Uranium…  (Enter to send, Shift+Enter for new line)';
+      els.input.placeholder = 'Message Max AI…  (Enter to send, Shift+Enter for new line)';
     }
   }
 

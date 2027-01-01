@@ -43,6 +43,7 @@ export class SessionStore {
       updatedAt: now,
       messages: [],
       pending: null,
+      todos: [],
     };
     this.save(session);
     return session;
@@ -56,6 +57,7 @@ export class SessionStore {
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!data || typeof data !== 'object' || !Array.isArray(data.messages)) return null;
       data.pending = data.pending || null;
+      if (!Array.isArray(data.todos)) data.todos = [];
       return data;
     } catch {
       return null;

@@ -1,10 +1,11 @@
 {
-  "name": "uranium-agent",
+  "name": "max-ai",
   "version": "1.0.0",
-  "description": "Self-hosted personal AI agent (Gemini / xAI Grok) with CLI + web UI, local tools, memory, subagents and approval guard.",
+  "description": "Max AI \u2014 self-hosted personal AI agent (Gemini / xAI Grok) with CLI + web UI, tools, memory wiki, skills, documents, subagents and approval guard.",
   "type": "module",
   "main": "server.js",
   "bin": {
+    "max-ai": "./cli.js",
     "uranium": "./cli.js"
   },
   "engines": {
@@ -18,6 +19,7 @@
   },
   "keywords": [
     "ai-agent",
+    "max-ai",
     "gemini",
     "grok",
     "xai",

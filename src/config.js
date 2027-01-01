@@ -89,6 +89,7 @@ export function loadConfig(env = process.env) {
     memoryDir: path.resolve(workspaceRoot, env.MEMORY_DIR || 'memory'),
     sessionsDir: path.resolve(workspaceRoot, env.SESSIONS_DIR || path.join('data', 'sessions')),
     generatedDir: path.resolve(workspaceRoot, env.GENERATED_DIR || 'generated'),
+    skillsDir: path.resolve(workspaceRoot, env.SKILLS_DIR || 'skills'),
     autoApprove: bool(env.AUTO_APPROVE, false),
     maxIterations: num(env.MAX_ITERATIONS, 12),
     maxToolOutput: num(env.MAX_TOOL_OUTPUT, 8000),
@@ -97,6 +98,13 @@ export function loadConfig(env = process.env) {
     maxRetries: Number.isFinite(Number(env.MAX_RETRIES)) ? Math.max(0, Number(env.MAX_RETRIES)) : 2,
     stream: bool(env.STREAM, false),
     enableImageTool: bool(env.ENABLE_IMAGE_TOOL, false),
+    geminiApiKey: String(env.GEMINI_API_KEY || '').trim(),
+    geminiBaseUrl: String(env.GEMINI_BASE_URL || DEFAULT_BASE_URLS.gemini)
+      .replace(/\/openai\/?$/, '')
+      .replace(/\/+$/, ''),
+    imageModel: String(env.IMAGE_MODEL || '').trim() || 'gemini-2.5-flash-image',
+    ttsModel: String(env.TTS_MODEL || '').trim() || 'gemini-2.5-flash-preview-tts',
+    githubToken: String(env.GITHUB_TOKEN || '').trim(),
     braveApiKey: env.BRAVE_API_KEY || '',
     tavilyApiKey: env.TAVILY_API_KEY || '',
     port: num(env.PORT, 3000),

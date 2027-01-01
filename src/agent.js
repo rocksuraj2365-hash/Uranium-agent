@@ -155,24 +155,57 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
 
   async function runSubagent(args) {
     if (subagentActive) return 'Error: subagents cannot spawn further subagents.';
-    const task = String(args?.task || '').trim();
-    if (!task) return 'Error: task is required.';
+    const briefs = [];
+    if (Array.isArray(args?.tasks)) {
+      if (args.tasks.length === 0) return 'Error: tasks must not be empty.';
+      if (args.tasks.length > 4) return 'Error: at most 4 subagent tasks are allowed in parallel.';
+      for (let i = 0; i < args.tasks.length; i++) {
+        const item = args.tasks[i] || {};
+        const task = String(item.task || '').trim();
+        if (!task) return `Error: tasks[${i}].task is required.`;
+        briefs.push({
+          task,
+          context: item.context,
+          tools: Array.isArray(item.tools) ? item.tools.map(String) : null,
+          label: item.label ? String(item.label) : `Subagent ${i + 1}`,
+        });
+      }
+    } else {
+      const task = String(args?.task || '').trim();
+      if (!task) return 'Error: task is required (or pass a tasks array).';
+      briefs.push({
+        task,
+        context: args?.context,
+        tools: Array.isArray(args?.tools) ? args.tools.map(String) : null,
+        label: 'Subagent',
+      });
+    }
+    if (briefs.length > 4) return 'Error: at most 4 subagent tasks are allowed in parallel.';
+
     subagentActive = true;
     try {
-      const content = args?.context ? `${task}\n\nContext:\n${args.context}` : task;
-      const child = { id: 'subagent', title: 'subagent', messages: [{ role: 'user', content }], pending: null };
-      const result = await loop(child, {
-        isSubagent: true,
-        maxIterations: Math.min(8, config.maxIterations),
-        onDelta: null,
-        signal: null,
-      });
-      const reply = result.reply && result.reply.trim() ? result.reply.trim() : '(subagent returned no answer)';
-      return result.status === 'max_iterations'
-        ? `${reply}\n[subagent stopped at its iteration limit]`
-        : reply;
-    } catch (err) {
-      return `Subagent failed: ${err?.message || String(err)}`;
+      const runBrief = async (brief) => {
+        const content = brief.context ? `${brief.task}\n\nContext:\n${brief.context}` : brief.task;
+        const child = { id: 'subagent', title: 'subagent', messages: [{ role: 'user', content }], pending: null, todos: [] };
+        try {
+          const result = await loop(child, {
+            isSubagent: true,
+            allowedTools: brief.tools,
+            maxIterations: Math.min(8, config.maxIterations),
+            onDelta: null,
+            signal: null,
+          });
+          const reply = result.reply && result.reply.trim() ? result.reply.trim() : '(subagent returned no answer)';
+          return result.status === 'max_iterations'
+            ? `${reply}\n[subagent stopped at its iteration limit]`
+            : reply;
+        } catch (err) {
+          return `Subagent failed: ${err?.message || String(err)}`;
+        }
+      };
+      const results = await Promise.all(briefs.map(runBrief));
+      if (briefs.length === 1) return results[0];
+      return results.map((reply, i) => `## ${briefs[i].label}\n${reply}`).join('\n\n');
     } finally {
       subagentActive = false;
     }
@@ -193,7 +226,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
   }
 
   /** Run unanswered tool calls in order. Returns a PENDING result when approval is needed. */
-  async function handleToolCalls(session, calls, { isSubagent, onEvent = null }) {
+  async function handleToolCalls(session, calls, { isSubagent, allowedTools = null, onEvent = null }) {
     for (const tc of calls) {
       const name = tc.function.name;
       const parsed = safeParseArgs(tc.function.arguments);
@@ -214,7 +247,9 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
         if (approval && !config.autoApprove) {
           if (isSubagent) {
             await emitEvent(onEvent, { type: 'tool_start', name, args: previewToolArgs(parsed.value) });
-            result = `Denied: risky bash command blocked inside a subagent (${approval.reasons.join(', ')}). Use file tools instead.`;
+            result = name === 'bash'
+              ? `Denied: risky bash command blocked inside a subagent (${approval.reasons.join(', ')}). Use file tools instead.`
+              : `Denied: risky tool "${name}" blocked inside a subagent (${approval.reasons.join(', ')}).`;
             await emitEvent(onEvent, {
               type: 'tool_end',
               name,
@@ -238,7 +273,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
           }
         } else {
           await emitEvent(onEvent, { type: 'tool_start', name, args: previewToolArgs(parsed.value) });
-          result = await toolkit.execute(name, parsed.value, { isSubagent });
+          result = await toolkit.execute(name, parsed.value, { isSubagent, allowedTools, session });
           await emitEvent(onEvent, {
             type: 'tool_end',
             name,
@@ -260,7 +295,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
 
   async function loop(
     session,
-    { isSubagent = false, onDelta = null, signal = null, maxIterations, onEvent = null } = {}
+    { isSubagent = false, onDelta = null, signal = null, maxIterations, onEvent = null, allowedTools = null } = {}
   ) {
     const limit = maxIterations || config.maxIterations;
     let lastReply = '';
@@ -271,14 +306,14 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
       // before asking the model for the next step.
       const outstanding = unansweredToolCalls(session.messages);
       if (outstanding.length > 0) {
-        const paused = await handleToolCalls(session, outstanding, { isSubagent, onEvent: emit });
+        const paused = await handleToolCalls(session, outstanding, { isSubagent, allowedTools, onEvent: emit });
         if (paused) return paused;
         continue;
       }
 
       const trimmed = trimMessages(session.messages, config.maxContextChars);
       const messages = [{ role: 'system', content: buildSystemPrompt(config, { isSubagent }) }, ...trimmed];
-      const tools = toolkit.definitions({ isSubagent });
+      const tools = toolkit.definitions({ isSubagent, allowedTools });
 
       await emit({ type: 'status', message: 'Thinking...' });
       let response;
@@ -310,6 +345,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
 
       const paused = await handleToolCalls(session, unansweredToolCalls(session.messages), {
         isSubagent,
+        allowedTools,
         onEvent: emit,
       });
       if (paused) return paused;
@@ -371,7 +407,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
     await emitEvent(onEvent, { type: 'tool_start', name: pending.name, args: previewToolArgs(pending.args) });
     let result;
     if (approved) {
-      result = await toolkit.execute(pending.name, pending.args, { isSubagent: false });
+      result = await toolkit.execute(pending.name, pending.args, { isSubagent: false, session });
     } else {
       result = `User denied this action: ${pending.description}. Do not retry it; ask the user how to proceed.`;
     }

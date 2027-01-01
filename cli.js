@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Uranium Agent CLI: one-shot (`node cli.js "prompt"`) or interactive (`node cli.js`).
+// Max AI CLI: one-shot (`node cli.js "prompt"`) or interactive (`node cli.js`).
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { loadEnvFile } from './src/env.js';
@@ -19,7 +19,7 @@ const c = {
 };
 
 function helpText() {
-  return `${c.bold('Uranium Agent CLI')}
+  return `${c.bold('Max AI CLI')}
 
 Usage:
   node cli.js "your prompt"            one-shot (new session)
@@ -85,7 +85,7 @@ async function main() {
     return rl;
   };
 
-  console.log(c.dim(`Uranium Agent • ${provider.provider}/${provider.model} • workspace: ${config.workspaceRoot}`));
+  console.log(c.dim(`Max AI • ${provider.provider}/${provider.model} • workspace: ${config.workspaceRoot}`));
   if (config.autoApprove) console.log(c.yellow('AUTO_APPROVE=1 — risky bash commands run without asking.'));
 
   // Run one user turn and walk through any approval pauses.

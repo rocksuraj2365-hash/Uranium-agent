@@ -1,6 +1,7 @@
 // Authentication helpers: signed cookie sessions, bearer tokens, login rate limiting.
 import crypto from 'node:crypto';
 
+// Cookie names stay uranium_* for backwards compatibility with existing sessions.
 export const AUTH_COOKIE_NAME = 'uranium_auth';
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const LOGIN_WINDOW_MS = 10 * 60 * 1000; // 10 minutes

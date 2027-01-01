@@ -1,6 +1,8 @@
 // web_search (DuckDuckGo HTML for free, Brave/Tavily when keys are set) and web_fetch (HTML -> markdown-ish text).
+import { isPrivateHost, assertPublicUrl } from './net-guard.js';
+
 const UA =
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 UraniumAgent/1.0';
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 MaxAI/1.0';
 
 export function decodeEntities(input) {
   const named = {
@@ -45,6 +47,12 @@ export function htmlToText(html, { baseUrl } = {}) {
     return ` ${label} (${url})`;
   });
   s = s.replace(/<img\b[^>]*alt\s*=\s*["']([^"']*)["'][^>]*>/gi, (m, alt) => (alt ? ` [image: ${alt}] ` : ' '));
+  s = s.replace(/<blockquote\b[^>]*>/gi, '\n\n> ');
+  s = s.replace(/<pre\b[^>]*>/gi, '\n\n```\n');
+  s = s.replace(/<\/pre>/gi, '\n```\n\n');
+  s = s.replace(/<tr\b[^>]*>/gi, '\n| ');
+  s = s.replace(/<\/tr>/gi, ' |');
+  s = s.replace(/<hr\b[^>]*>/gi, '\n\n---\n\n');
   s = s.replace(/<h([1-6])\b[^>]*>/gi, (m, n) => `\n\n${'#'.repeat(Number(n))} `);
   s = s.replace(/<\/(h[1-6]|p|div|section|article|header|footer|main|aside|tr|ul|ol|table|blockquote|pre)>/gi, '\n\n');
   s = s.replace(/<li\b[^>]*>/gi, '\n- ');
@@ -66,31 +74,10 @@ export function extractTitle(html) {
   return m ? decodeEntities(m[1]).replace(/\s+/g, ' ').trim() : '';
 }
 
-function isPrivateHost(hostname) {
-  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (!h) return true;
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
-  if (h === '::1' || h === '::' || h === '0:0:0:0:0:0:0:1') return true;
-  if (h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
-  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^0\./.test(h)) return true;
-  const m = h.match(/^172\.(\d+)\./);
-  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
-  return false;
-}
+export { isPrivateHost };
 
 export async function webFetch(url, { maxChars = 12000, fetchImpl = globalThis.fetch, timeoutMs = 20000 } = {}) {
-  let parsed;
-  try {
-    parsed = new URL(String(url));
-  } catch {
-    throw new Error(`Invalid URL: ${url}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Only http/https URLs are allowed.');
-  }
-  if (isPrivateHost(parsed.hostname)) {
-    throw new Error('Refusing to fetch localhost/private network addresses.');
-  }
+  const parsed = assertPublicUrl(url);
 
   const res = await fetchImpl(parsed.href, {
     redirect: 'follow',

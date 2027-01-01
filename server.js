@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Uranium Agent web server: built-in http, static chat UI, JSON API.
+// Max AI web server: built-in http, static chat UI, JSON API.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,7 +66,7 @@ function redirect(res, location, extraHeaders = {}) {
 function sendErrorPage(res, status, title, message, extraHeaders = {}) {
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Uranium Agent — ${title}</title>
+<title>Max AI — ${title}</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0f14; color: #e6edf5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 24px; }
@@ -82,7 +82,7 @@ function sendErrorPage(res, status, title, message, extraHeaders = {}) {
 
 const FAIL_CLOSED_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Uranium Agent — setup required</title>
+<title>Max AI — setup required</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0f14; color: #e6edf5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 24px; }
@@ -551,7 +551,7 @@ async function main() {
   });
   server.listen(config.port, config.host, () => {
     const shownHost = config.host === '0.0.0.0' ? 'localhost' : config.host;
-    console.log(`Uranium Agent running at http://${shownHost}:${config.port}`);
+    console.log(`Max AI running at http://${shownHost}:${config.port}`);
     if (provider) console.log(`Provider: ${provider.provider} / ${provider.model}`);
     console.log(`Workspace: ${config.workspaceRoot}`);
     console.log(`Approval guard: ${config.autoApprove ? 'OFF (AUTO_APPROVE=1)' : 'ON'}`);
