@@ -11,8 +11,8 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 ## ✨ Features
 
 - **Do providers, ek interface** — Gemini (`generativelanguage.googleapis.com/v1beta/openai`) aur xAI Grok (`api.x.ai/v1`), dono OpenAI-compatible chat completions + tool calling use karte hain.
-- **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions).
-- **31 built-in tools** — bash, file tools, web search/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents.
+- **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions) plus authorized security testing locked to `SECURITY_ALLOWED_TARGETS`.
+- **39 built-in tools** — bash, file tools, web search/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents, and 8 scope-locked authorized security tools.
 - **Memory wiki** — `memory/profile.md`, `memory/preferences.md`, `memory/topics/<name>.md` + legacy `memory/*.md`.
 - **Skills** — `./skills/<name>/SKILL.md` playbooks (`list_skills`, `load_skill`); 3 example skills shipped: `pdf-report`, `code-review`, `research-brief`.
 - **Approval guard** — risky bash commands, GitHub writes aur non-GET `http_request` pause hokar user se permission maangte hain. `AUTO_APPROVE=1` se bypass (not recommended). Har tool call SSE par `tool_start` / `tool_end` events deta hai.
@@ -110,6 +110,32 @@ GROK_MODEL=grok-4
 | `github_write_file` | Repo me file create/update karo (API commit) | ✅ |
 | `github_list_commits` | Repo ke recent commits list karo | ❌ |
 | `spawn_subagent` | 1 ya parallel up to 4 child agents (optional per-child tool allowlist) | ❌ (child me risky tools denied) |
+| `dns_lookup` | Scope-locked A/AAAA/MX/TXT/NS lookup | ❌ |
+| `whois_lookup` | Scope-locked WHOIS (CLI ya RDAP fallback) | ❌ |
+| `tls_info` | Scope-locked TLS cert subject/issuer/validity/SANs + TLS versions | ❌ |
+| `headers_check` | Scope-locked HTTP response headers + missing security headers | ❌ |
+| `port_scan` | Scope-locked common-port TCP scan (max 50 ports, 2s timeout) | ✅ |
+| `web_fingerprint` | Scope-locked title/server/tech hints + robots.txt/sitemap.xml | ❌ |
+| `dir_scan` | Scope-locked ~50-path wordlist scan, rate-limited | ✅ |
+| `input_probe` | Scope-locked non-destructive SQLi/XSS detection (GET/POST, safe payloads) | ✅ |
+
+### 🔐 Authorized security toolkit
+
+Max AI ke paas authorized, **scope-locked** security/recon tools hain. Har call `SECURITY_ALLOWED_TARGETS` (default `rozhost.in,*.rozhost.in`) ke against check hota hai, localhost/private IPs SSRF guard se reject hote hain, aur galat target par hard error milta hai: `Out of scope — only authorized targets allowed`.
+
+- Har security tool call `data/security-audit.log` me ek JSON line append karta hai (`timestamp`, `tool`, `target`, `summary`).
+- `port_scan`, `dir_scan` aur `input_probe` approval maangte hain (jab tak `AUTO_APPROVE=1` na ho) aur SSE par `tool_start`/`tool_end` events dete hain.
+- `input_probe` sirf non-destructive detection payloads bhejta hai (evidence return karta hai, exploitation nahi).
+- Docker image me real CLIs installed hain: `nmap`, `sqlmap`, `nikto`, `whatweb`, `gobuster`, `ffuf` (bash se available, approval guard ke saath). Sirf apne authorized targets par use karo; no third-party targets, no DoS/brute-force/mass exploitation.
+
+Docker build/run (deploy nahi karta):
+
+```bash
+docker build -t max-ai .
+docker run --rm -p 3000:3000 --env-file .env -e HOST=0.0.0.0 max-ai
+```
+
+`render.yaml` optional Render Docker blueprint ke liye included hai.
 
 ### Approval guard kaise kaam karta hai
 
@@ -175,6 +201,7 @@ Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short descript
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional Google OAuth login |
 | `AUTH_DISABLED` | `1` = disable auth (only if you know what you're doing) |
 | `BRAVE_API_KEY` / `TAVILY_API_KEY` | Optional search keys (DuckDuckGo free fallback) |
+| `SECURITY_ALLOWED_TARGETS` | Comma-separated authorized domains/wildcards (default `rozhost.in,*.rozhost.in`) |
 | `PORT`, `HOST` | Server bind settings |
 
 `GITHUB_TOKEN` na ho to GitHub tools clear error return karte hain. `generate_image` / `text_to_speech` ke liye `GEMINI_API_KEY` chahiye; Grok-only setup me clear error aata hai.
@@ -183,7 +210,7 @@ Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short descript
 
 ## 🖥️ Deployment
 
-Render/Vercel par manual deploy ho sakta hai, lekin **repo me automatic deploy config nahi hai**. Deploy karne se pehle `.env`/dashboard me keys aur `ACCESS_TOKEN` set karo. Production me auth ke bina app fail-closed rehta hai (jab tak `AUTH_DISABLED=1` explicitly set na ho).
+Render/Vercel par manual deploy ho sakta hai. Docker (`Dockerfile`) ya optional `render.yaml` blueprint use kar sakte ho; automatic deploy abhi configure nahi hai. Deploy karne se pehle `.env`/dashboard me keys aur `ACCESS_TOKEN` set karo. Production me auth ke bina app fail-closed rehta hai (jab tak `AUTH_DISABLED=1` explicitly set na ho).
 
 ---
 
@@ -209,7 +236,8 @@ src/prompt.js          # Max AI system prompt
 src/provider.js        # Gemini/Grok OpenAI-compatible client
 src/config.js          # env config
 src/sessions.js        # JSON session store
-src/tools/             # tool registry + implementations
+src/tools/             # tool registry + implementations (security.js = scope-locked toolkit)
+Dockerfile             # Debian bookworm + Node 20 + pentest CLIs
 skills/                # example SKILL.md playbooks
 public/                # chat UI + login page
 memory/                # memory wiki (gitignored content)

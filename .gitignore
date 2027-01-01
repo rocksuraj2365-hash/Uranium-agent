@@ -6,6 +6,7 @@
 # runtime data
 data/sessions/
 data/*.json
+data/security-audit.log
 generated/
 memory/*.md
 !memory/README.md

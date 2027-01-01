@@ -1,0 +1,12 @@
+node_modules
+.git
+.gitignore
+data
+generated
+.env
+.env.*
+!.env.example
+npm-debug.log*
+*.log
+coverage
+.DS_Store

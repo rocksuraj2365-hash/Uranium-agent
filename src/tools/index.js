@@ -17,6 +17,16 @@ import {
   githubListCommits,
 } from './github.js';
 import { httpRequest } from './http.js';
+import {
+  dnsLookup,
+  whoisLookup,
+  tlsInfo,
+  headersCheck,
+  portScan,
+  webFingerprint,
+  dirScan,
+  inputProbe,
+} from './security.js';
 
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
@@ -26,7 +36,7 @@ const fn = (name, description, properties = {}, required = []) => ({
 export const TOOL_DEFINITIONS = [
   fn(
     'bash',
-    'Run a shell command inside the workspace. Returns exit code, stdout and stderr. Commands that write/delete or are otherwise risky need user approval.',
+    'Run a shell command inside the workspace. Returns exit code, stdout and stderr. Commands that write/delete or are otherwise risky need user approval. Security CLIs (nmap, sqlmap, nikto, whatweb, gobuster, ffuf) are installed in the Docker deployment and available on PATH (/usr/bin); only run them against targets in SECURITY_ALLOWED_TARGETS.',
     {
       command: { type: 'string', description: 'Shell command to execute.' },
       cwd: { type: 'string', description: 'Working directory relative to workspace root (default ".").' },
@@ -337,6 +347,79 @@ export const TOOL_DEFINITIONS = [
     },
     ['repo']
   ),
+  fn(
+    'dns_lookup',
+    'Authorized, scope-locked DNS recon: A/AAAA/MX/TXT/NS records for a target in SECURITY_ALLOWED_TARGETS (default rozhost.in,*.rozhost.in).',
+    {
+      target: { type: 'string', description: 'In-scope domain or URL, e.g. "rozhost.in".' },
+      type: { type: 'string', description: 'Optional single record type: A, AAAA, MX, TXT or NS.' },
+      types: { type: 'array', items: { type: 'string' }, description: 'Optional list of record types.' },
+    },
+    ['target']
+  ),
+  fn(
+    'whois_lookup',
+    'Authorized, scope-locked WHOIS/RDAP lookup for an in-scope domain.',
+    {
+      target: { type: 'string', description: 'In-scope domain, e.g. "rozhost.in".' },
+    },
+    ['target']
+  ),
+  fn(
+    'tls_info',
+    'Authorized, scope-locked TLS certificate inspection: subject, issuer, validity, SANs and supported TLS versions.',
+    {
+      target: { type: 'string', description: 'In-scope domain or URL.' },
+      port: { type: 'integer', description: 'TLS port (default 443).' },
+    },
+    ['target']
+  ),
+  fn(
+    'headers_check',
+    'Authorized, scope-locked HTTP response header check with missing security headers (HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy).',
+    {
+      target: { type: 'string', description: 'In-scope URL or domain.' },
+    },
+    ['target']
+  ),
+  fn(
+    'port_scan',
+    'Authorized, scope-locked TCP port scan of common ports (max 50 ports, limited concurrency, 2s timeout). Requires approval unless AUTO_APPROVE=1.',
+    {
+      target: { type: 'string', description: 'In-scope host/domain.' },
+      ports: { type: 'array', items: { type: 'integer' }, description: 'Optional ports to scan (max 50). Default common ports.' },
+      timeout: { type: 'integer', description: 'Per-port timeout in ms (default 2000, max 5000).' },
+    },
+    ['target']
+  ),
+  fn(
+    'web_fingerprint',
+    'Authorized, scope-locked web fingerprinting: page title, server, tech hints, robots.txt and sitemap.xml.',
+    {
+      target: { type: 'string', description: 'In-scope URL or domain.' },
+    },
+    ['target']
+  ),
+  fn(
+    'dir_scan',
+    'Authorized, scope-locked directory/path discovery using a small built-in wordlist (~50 paths), rate-limited. Requires approval unless AUTO_APPROVE=1.',
+    {
+      target: { type: 'string', description: 'In-scope URL or domain.' },
+      concurrency: { type: 'integer', description: 'Optional concurrency 1-4 (default 2).' },
+    },
+    ['target']
+  ),
+  fn(
+    'input_probe',
+    'Authorized, scope-locked non-destructive SQLi/XSS detection on one URL parameter (GET or POST), using a safe detection-only payload set. Returns evidence, never exploits. Requires approval unless AUTO_APPROVE=1.',
+    {
+      url: { type: 'string', description: 'In-scope URL to test.' },
+      parameter: { type: 'string', description: 'Query/form parameter name to probe.' },
+      method: { type: 'string', description: 'GET (default) or POST.' },
+      delay_threshold_ms: { type: 'integer', description: 'Time-based detection threshold in ms (default 1500).' },
+    },
+    ['url', 'parameter']
+  ),
 ];
 
 export const TOOL_NAMES = TOOL_DEFINITIONS.map((t) => t.function.name);
@@ -441,6 +524,30 @@ export function createToolkit({ config, runSubagent, fetchImpl = globalThis.fetc
     async github_list_commits(args) {
       return githubListCommits(config, { ...args, fetchImpl });
     },
+    async dns_lookup(args) {
+      return dnsLookup(args, { config, env: config.env });
+    },
+    async whois_lookup(args) {
+      return whoisLookup(args, { config, env: config.env });
+    },
+    async tls_info(args) {
+      return tlsInfo(args, { config, env: config.env });
+    },
+    async headers_check(args) {
+      return headersCheck(args, { config, env: config.env, fetchImpl });
+    },
+    async port_scan(args) {
+      return portScan(args, { config, env: config.env });
+    },
+    async web_fingerprint(args) {
+      return webFingerprint(args, { config, env: config.env, fetchImpl });
+    },
+    async dir_scan(args) {
+      return dirScan(args, { config, env: config.env, fetchImpl });
+    },
+    async input_probe(args) {
+      return inputProbe(args, { config, env: config.env, fetchImpl });
+    },
   };
 
   /** Returns null when no approval is needed, else { risk, reasons, description }. */
@@ -476,6 +583,27 @@ export function createToolkit({ config, runSubagent, fetchImpl = globalThis.fetc
         risk: 'medium',
         reasons: [`sends an HTTP ${method} request to an external server`],
         description: `HTTP ${method} ${String(args?.url || '').slice(0, 300)}`,
+      };
+    }
+    if (name === 'port_scan') {
+      return {
+        risk: 'high',
+        reasons: ['runs a network port scan against an authorized in-scope target'],
+        description: `Port scan: ${String(args?.target || '?')} ports=${JSON.stringify(args?.ports ?? 'common')}`,
+      };
+    }
+    if (name === 'dir_scan') {
+      return {
+        risk: 'high',
+        reasons: ['runs a rate-limited directory scan against an authorized in-scope target'],
+        description: `Directory scan: ${String(args?.target || '?')}`,
+      };
+    }
+    if (name === 'input_probe') {
+      return {
+        risk: 'high',
+        reasons: ['sends non-destructive SQLi/XSS detection payloads to an authorized in-scope URL'],
+        description: `Input probe: ${String(args?.method || 'GET').toUpperCase()} ${String(args?.url || '?')} param=${String(args?.parameter || '?')}`,
       };
     }
     return null;

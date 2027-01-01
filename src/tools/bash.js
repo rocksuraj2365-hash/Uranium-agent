@@ -21,6 +21,7 @@ const RISKY_RULES = [
   { re: /\b(curl|wget)\b[^|;&]*\|\s*(sh|bash|zsh|node|python3?|perl)\b/, why: 'pipes remote content into a shell/interpreter' },
   { re: /:\s*\(\s*\)\s*\{/, why: 'fork bomb pattern' },
   { re: /\b(diskutil|format|del|erase)\b/i, why: 'destructive command' },
+  { re: /\b(nmap|sqlmap|nikto|whatweb|gobuster|ffuf)\b/i, why: 'runs a security scanning/exploitation CLI (only authorized in-scope targets)' },
 ];
 
 const WRITE_REDIRECT = /(^|[^<>&])>>?/;
@@ -75,7 +76,15 @@ export async function runBash(root, args = {}, { maxOutput = 8000, defaultTimeou
     const child = spawn(command, {
       cwd,
       shell: isWin ? process.env.ComSpec || 'cmd.exe' : '/bin/bash',
-      env: { ...stripSecrets(process.env), CI: '1' },
+      env: (() => {
+        const env = { ...stripSecrets(process.env), CI: '1' };
+        const parts = String(env.PATH || '').split(':').filter(Boolean);
+        for (const dir of ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin']) {
+          if (!parts.includes(dir)) parts.push(dir);
+        }
+        env.PATH = parts.join(':');
+        return env;
+      })(),
       detached: !isWin,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
