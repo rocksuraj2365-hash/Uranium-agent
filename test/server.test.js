@@ -64,7 +64,7 @@ test('server: /health and static UI', async () => {
 });
 
 test('server: chat, session list, session fetch and delete', async () => {
-  const { base, close } = await startServer({ script: [textMessage('Hello from mock!')] });
+  const { base, close } = await startServer({ script: [textMessage('Hello from mock!'), textMessage('Fresh session.')] });
   try {
     assert.equal((await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 400);
 
@@ -86,7 +86,9 @@ test('server: chat, session list, session fetch and delete', async () => {
     const del = await fetch(`${base}/api/sessions/${data.sessionId}`, { method: 'DELETE' });
     assert.equal(del.status, 200);
     assert.equal((await fetch(`${base}/api/sessions/${data.sessionId}`)).status, 404);
-    assert.equal((await post(base, '/api/chat', { message: 'x', sessionId: 'missing' })).status, 404);
+    const fresh = await post(base, '/api/chat', { message: 'x', sessionId: 'missing' });
+    assert.equal(fresh.status, 200);
+    assert.notEqual((await fresh.json()).sessionId, 'missing');
   } finally {
     await close();
   }

@@ -401,7 +401,9 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
           if (!message) return sendJson(res, 400, { error: 'message is required.' });
           if (message.length > 32000) return sendJson(res, 400, { error: 'message is too long (max 32000 chars).' });
           let sessionId = body.sessionId || null;
-          if (sessionId && !store.get(sessionId)) return sendJson(res, 404, { error: 'Session not found.' });
+          // Ephemeral hosts (Render free) can wipe stored sessions between restarts;
+          // treat an unknown id as a fresh session instead of failing the chat with 404.
+          if (sessionId && !store.get(sessionId)) sessionId = null;
           if (sessionId && store.get(sessionId).pending) {
             return sendJson(res, 409, { error: 'This session has a pending approval. Approve or deny it first.' });
           }
