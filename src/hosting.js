@@ -205,13 +205,22 @@ export class HostingStore {
     this.env = env || {};
     this.fetchImpl = fetchImpl;
     this.sites = new Map();
+    this.loadedMtimeMs = -1;
+    this.loadedSize = -1;
+    this._loading = false;
     this.load();
   }
 
   load() {
-    this.sites = new Map();
+    this._loading = true;
     try {
-      if (fs.existsSync(this.dataFile)) {
+      this.sites = new Map();
+      let mtimeMs = -1;
+      let size = -1;
+      try {
+        const stat = fs.statSync(this.dataFile);
+        mtimeMs = stat.mtimeMs;
+        size = stat.size;
         const parsed = JSON.parse(fs.readFileSync(this.dataFile, 'utf8'));
         const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.sites) ? parsed.sites : [];
         for (const item of list) {
@@ -223,29 +232,74 @@ export class HostingStore {
             /* ignore invalid metadata rows */
           }
         }
+      } catch {
+        this.sites = new Map();
       }
-    } catch {
-      this.sites = new Map();
+      this.loadedMtimeMs = mtimeMs;
+      this.loadedSize = size;
+    } finally {
+      this._loading = false;
     }
-    return this.listSites();
+    return this._list();
   }
 
-  save() {
-    fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
-    const tmp = `${this.dataFile}.tmp-${process.pid}`;
-    const payload = { sites: this.listSites() };
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
-    fs.renameSync(tmp, this.dataFile);
+  /** Reload metadata when another store instance (API vs agent tool) changed data/sites.json. */
+  sync() {
+    if (this._loading) return;
+    let stat = null;
+    try {
+      stat = fs.statSync(this.dataFile);
+    } catch {
+      stat = null;
+    }
+    if (!stat) {
+      if (this.sites.size > 0 || this.loadedMtimeMs !== -1) {
+        this.sites = new Map();
+        this.loadedMtimeMs = -1;
+        this.loadedSize = -1;
+      }
+      return;
+    }
+    if (stat.mtimeMs !== this.loadedMtimeMs || stat.size !== this.loadedSize) {
+      this.load();
+    }
   }
 
-  listSites() {
+  _list() {
     return [...this.sites.values()]
       .map(formatMeta)
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || a.slug.localeCompare(b.slug));
   }
 
+  save() {
+    fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
+    const tmp = `${this.dataFile}.tmp-${process.pid}`;
+    const payload = { sites: this._list() };
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
+    fs.renameSync(tmp, this.dataFile);
+    try {
+      const stat = fs.statSync(this.dataFile);
+      this.loadedMtimeMs = stat.mtimeMs;
+      this.loadedSize = stat.size;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  listSites() {
+    this.sync();
+    return this._list();
+  }
+
+  hasSite(slug) {
+    const s = validateSlug(slug);
+    this.sync();
+    return this.sites.has(s);
+  }
+
   getSite(slug) {
     const s = validateSlug(slug);
+    this.sync();
     const meta = this.sites.get(s);
     if (!meta) throw new HostingError(`Site "${s}" not found.`, 404);
     return formatMeta(meta);
@@ -259,6 +313,7 @@ export class HostingStore {
   }
 
   uniqueSlug(title) {
+    this.sync();
     const base = slugifyTitle(title);
     let candidate = base;
     for (let i = 2; this.sites.has(candidate) && i < 1000; i++) {
@@ -310,6 +365,7 @@ export class HostingStore {
   }
 
   createSite({ slug, title, files, directory, entry } = {}) {
+    this.sync();
     const s = slug ? validateSlug(slug) : this.uniqueSlug(title || 'site');
     const collected = this.collectInput({ files, directory });
     const existing = this.sites.get(s);
@@ -359,6 +415,7 @@ export class HostingStore {
 
   deleteSite(slug) {
     const s = validateSlug(slug);
+    this.sync();
     if (!this.sites.has(s)) throw new HostingError(`Site "${s}" not found.`, 404);
     fs.rmSync(this.siteDir(s), { recursive: true, force: true });
     this.sites.delete(s);
@@ -369,6 +426,7 @@ export class HostingStore {
 
   touchSite(slug) {
     const s = validateSlug(slug);
+    this.sync();
     const meta = this.sites.get(s);
     if (!meta) throw new HostingError(`Site "${s}" not found.`, 404);
     meta.updatedAt = new Date().toISOString();
@@ -379,6 +437,7 @@ export class HostingStore {
   }
 
   listFiles(slug) {
+    this.sync();
     const dir = this.siteDir(slug);
     if (!fs.existsSync(dir)) return [];
     const found = [];
@@ -395,6 +454,7 @@ export class HostingStore {
   /** Resolve a public request path to a file on disk with SPA fallback. */
   resolveRequest(slug, requestPath = '') {
     const s = validateSlug(slug);
+    this.sync();
     if (!this.sites.has(s)) throw new HostingError('Site not found.', 404);
     const dir = this.siteDir(s);
     let rel = String(requestPath ?? '').replace(/\\/g, '/');

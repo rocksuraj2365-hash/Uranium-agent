@@ -330,3 +330,26 @@ test('hosting tools: host_site with files and directory, list_sites and delete_s
   assert.equal(removed.ok, true);
   assert.equal(JSON.parse(await toolkit.execute('list_sites', {})).count, 2);
 });
+
+test('hosting: separate store instances (server vs agent tool) see each other\'s sites', () => {
+  const root = makeTempDir();
+  const config = makeTestConfig(root);
+  const toolStore = new HostingStore({ workspaceRoot: config.workspaceRoot, sitesDir: config.sitesDir, dataFile: config.sitesFile });
+  const serverStore = new HostingStore({ workspaceRoot: config.workspaceRoot, sitesDir: config.sitesDir, dataFile: config.sitesFile });
+  assert.equal(serverStore.listSites().length, 0);
+
+  toolStore.createSite({
+    slug: 'live-site',
+    title: 'Live Site',
+    files: [{ path: 'index.html', content: '<h1>Hello live</h1>' }],
+  });
+
+  assert.equal(serverStore.listSites().length, 1);
+  assert.equal(serverStore.hasSite('live-site'), true);
+  const resolved = serverStore.resolveRequest('live-site', '');
+  assert.equal(resolved.contentType, 'text/html; charset=utf-8');
+  assert.match(fs.readFileSync(resolved.abs, 'utf8'), /Hello live/);
+
+  serverStore.deleteSite('live-site');
+  assert.equal(toolStore.listSites().length, 0);
+});

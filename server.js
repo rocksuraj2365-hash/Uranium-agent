@@ -642,7 +642,7 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
         }
         if (method === 'POST' && pathname === '/api/sites') {
           const body = await readJsonBody(req, MAX_SITE_BODY_BYTES);
-          const existed = body.slug ? hosting.sites.has(String(body.slug).trim()) : false;
+          const existed = body.slug ? hosting.hasSite(String(body.slug).trim()) : false;
           const site = hosting.createSite({
             slug: body.slug,
             title: body.title,
@@ -680,7 +680,7 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
           const body = await readJsonBody(req, MAX_SITE_BODY_BYTES);
           let site;
           if ((Array.isArray(body.files) && body.files.length) || body.directory) {
-            const existing = hosting.sites.get(slug);
+            const existing = hosting.hasSite(slug) ? hosting.getSite(slug) : null;
             site = hosting.createSite({
               slug,
               title: body.title || existing?.title || slug,
