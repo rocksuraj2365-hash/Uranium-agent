@@ -234,14 +234,14 @@ async function runStep(page, step, ctx) {
   }
 }
 
-/**
- * Capture screenshots of a page. `launchImpl` is injectable for unit tests.
- * @returns {Promise<{ok:boolean,url:string,title:string,screenshots:string[],consoleErrors:string[],steps:number}>}
- */
-export async function captureScreenshots(args = {}, { config, launchImpl = null, env = config?.env || process.env } = {}) {
+async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, env = config?.env || process.env } = {}) {
   const target = await resolveBrowserTarget(args, { config, env });
-  const width = clampInt(args.width, 1280, 320, 2560);
-  const height = clampInt(args.height, 800, 240, 1600);
+  // Game mode defaults to a lighter viewport: software WebGL + 1024 shadow maps
+  // fit the Render free instance (512MB) reliably, while websites stay 1280x800.
+  const defaultWidth = args.play ? 640 : 1280;
+  const defaultHeight = args.play ? 400 : 800;
+  const width = clampInt(args.width, defaultWidth, 320, 2560);
+  const height = clampInt(args.height, defaultHeight, 240, 1600);
   const waitMs = clampInt(args.wait_ms, 1200, 0, 15000);
   const fullPage = Boolean(args.full_page);
   const label = target.label || 'site';
@@ -298,8 +298,6 @@ export async function captureScreenshots(args = {}, { config, launchImpl = null,
           '--disable-default-apps',
           '--no-first-run',
           '--disable-translate',
-          '--renderer-process-limit=2',
-          '--js-flags=--max-old-space-size=128',
           `--window-size=${width},${height}`,
         ],
       });
@@ -367,6 +365,30 @@ export async function captureScreenshots(args = {}, { config, launchImpl = null,
         /* ignore */
       }
     }
+  }
+}
+
+/**
+ * Capture screenshots of a page. `launchImpl` is injectable for unit tests.
+ * Retries once with a smaller viewport if Chromium crashes (low-memory hosts).
+ * @returns {Promise<{ok:boolean,url:string,title:string,screenshots:string[],consoleErrors:string[],steps:number}>}
+ */
+export async function captureScreenshots(args = {}, opts = {}) {
+  try {
+    return await captureScreenshotsOnce(args, opts);
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (!args._retry && /Target closed|Session closed|Target crashed|Page crashed|browser has disconnected/i.test(msg)) {
+      const w = clampInt(args.width, args.play ? 640 : 1280, 320, 2560);
+      const h = clampInt(args.height, args.play ? 400 : 800, 240, 1600);
+      if (w > 480 || h > 300) {
+        return captureScreenshotsOnce(
+          { ...args, width: Math.min(w, 480), height: Math.min(h, 300), _retry: true },
+          opts
+        );
+      }
+    }
+    throw err;
   }
 }
 

@@ -422,7 +422,7 @@ export function createGameHandlers({ config, fetchImpl = globalThis.fetch }) {
       let screenshotError = null;
       try {
         screenshot = await captureScreenshots(
-          { site: site.slug, width: 1280, height: 800, wait_ms: 1500, play: true },
+          { site: site.slug, wait_ms: 1500, play: true },
           { config }
         );
       } catch (err) {
