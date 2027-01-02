@@ -252,7 +252,17 @@
                 </select>
                 <button id="gameAssetSearchBtn" class="btn btn-primary btn-sm" type="submit">🔍 Search</button>
               </form>
-              <div id="gameAssetNote" class="game-asset-note">300 game-ready assets — click any asset to ask Max AI to use it in your game. Thumbnails load through the Max AI proxy with local fallback.</div>
+              <div id="gameAssetNote" class="game-asset-note">300 game-ready assets — click any asset to preview and use it, ya checkbox se select karke ek saath lagao. Thumbnails load through the Max AI proxy with local fallback.</div>
+              <div class="game-asset-toolbar">
+                <button id="gameAssetLoadAll" class="btn btn-primary btn-sm" type="button">⬇ Load all 300 assets</button>
+                <button id="gameAssetSelectAll" class="btn btn-ghost btn-sm" type="button">☑ Select all 300</button>
+                <button id="gameAssetClearSel" class="btn btn-ghost btn-sm" type="button">✕ Clear</button>
+                <span id="gameAssetSelectedCount" class="game-asset-selected-count">0 selected</span>
+                <select id="gameAssetUseTarget" class="asset-modal-select" aria-label="Use selected assets in">
+                  <option value="">New game (build)</option>
+                </select>
+                <button id="gameAssetUseSelected" class="btn btn-primary btn-sm" type="button" disabled>🎮 Use selected</button>
+              </div>
               <div id="gameAssetsGrid" class="game-asset-grid">
                 <div class="empty-hint">Asset library load ho rahi hai…</div>
               </div>

@@ -30,7 +30,7 @@ import {
 } from './src/wiki.js';
 import { SubagentProfileStore } from './src/subagent-profiles.js';
 import { HostingStore, HostingError, resolvePublicBase } from './src/hosting.js';
-import { searchGameAssets } from './src/tools/game.js';
+import { searchGameAssets, createGameHandlers } from './src/tools/game.js';
 import { loadAssetThumb, loadAssetFile, listGameAssetCategories, GAME_ASSET_COUNT } from './src/game-assets.js';
 import { AutomationStore, createScheduler, runAutomationNow, formatAutomation } from './src/automations.js';
 import {
@@ -675,6 +675,16 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
             catalogCount: GAME_ASSET_COUNT,
             categories: listGameAssetCategories(),
           });
+        }
+        if (method === 'POST' && pathname === '/api/game-assets/bundle') {
+          try {
+            const body = await readJsonBody(req);
+            const handlers = createGameHandlers({ config, fetchImpl });
+            const result = await handlers.bundle_game_assets({ slug: body.slug, asset_ids: body.assetIds || body.asset_ids, all: body.all === true || body.all === 'true' });
+            return sendJson(res, 200, result);
+          } catch (err) {
+            return sendJson(res, err?.status || 400, { error: err?.message || 'Could not bundle assets.' });
+          }
         }
         const assetThumbMatch = pathname.match(/^\/api\/game-assets\/thumb\/([^/]+)$/);
         if ((method === 'GET' || method === 'HEAD') && assetThumbMatch) {

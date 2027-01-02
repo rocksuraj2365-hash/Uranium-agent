@@ -383,3 +383,24 @@ test('Game Studio asset click opens preview modal and sends build/place prompts 
   const css = fs.readFileSync(path.join(process.cwd(), 'public', 'styles.css'), 'utf8');
   assert.match(css, /\.asset-modal/);
 });
+
+test('bundle_game_assets supports all:true (all 300 assets) and UI has load-all + multi-select controls', async () => {
+  const { root, config } = newConfig();
+  const h = createGameHandlers({ config, fetchImpl: async () => new Response('{}', { status: 404 }) });
+  const game = await h.create_3d_game({ title: 'Bundle All Test', genre: 'sandbox', theme: 'forest' });
+  const res = await h.bundle_game_assets({ slug: game.slug, all: true });
+  assert.equal(res.count, 300);
+  const bundle = JSON.parse(fs.readFileSync(path.join(root, 'sites', game.slug, 'assets', 'bundle.json'), 'utf8'));
+  assert.equal(bundle.assets.length, 300);
+  const index = fs.readFileSync(path.join(process.cwd(), 'public', 'index.html'), 'utf8');
+  for (const id of ['gameAssetLoadAll', 'gameAssetSelectAll', 'gameAssetClearSel', 'gameAssetUseSelected', 'gameAssetUseTarget', 'gameAssetSelectedCount']) {
+    assert.ok(index.includes(`id="${id}"`), `index missing ${id}`);
+  }
+  for (const word of ['Load all 300 assets', 'Select all 300', 'Use selected']) {
+    assert.ok(index.includes(word), `index missing ${word}`);
+  }
+  const app = fs.readFileSync(path.join(process.cwd(), 'public', 'app.js'), 'utf8');
+  for (const word of ['selectedAssetPrompt', 'bundle_game_assets', 'all: true', 'game-asset-check', 'loadGameAssets(\'\', \'\', { all: true })']) {
+    assert.ok(app.includes(word), `app missing ${word}`);
+  }
+});

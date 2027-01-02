@@ -302,6 +302,7 @@ export const GAME_TOOL_DEFINITIONS = [
     {
       slug: { type: 'string', description: 'Existing game site slug.' },
       asset_ids: { type: 'array', items: { type: 'string' }, description: 'Catalog asset ids to bundle, e.g. ["rt_pine_tree", "rt_rock_medium", "rt_crate_loot"].' },
+      all: { type: 'boolean', description: 'Bundle ALL 300 catalog assets in one call (ignores asset_ids).' },
     },
     ['slug']
   ),
@@ -514,10 +515,12 @@ export function createGameHandlers({ config, fetchImpl = globalThis.fetch }) {
       const slug = validateSlug(args.slug);
       const siteDir = store.siteDir(slug);
       store.getSite(slug);
-      const ids = (Array.isArray(args.asset_ids) ? args.asset_ids : args.asset_ids ? [args.asset_ids] : [])
-        .map((x) => String(x).trim())
-        .filter(Boolean)
-        .slice(0, 120);
+      const ids = args.all
+        ? GAME_ASSET_CATALOG.map((a) => a.id)
+        : (Array.isArray(args.asset_ids) ? args.asset_ids : args.asset_ids ? [args.asset_ids] : [])
+            .map((x) => String(x).trim())
+            .filter(Boolean)
+            .slice(0, 400);
       const resolved = [];
       const missing = [];
       for (const id of ids) {

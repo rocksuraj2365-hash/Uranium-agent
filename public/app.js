@@ -38,6 +38,12 @@
     gameAssetCategory: $('gameAssetCategory'),
     gameAssetNote: $('gameAssetNote'),
     gameAssetsGrid: $('gameAssetsGrid'),
+    gameAssetLoadAll: $('gameAssetLoadAll'),
+    gameAssetSelectAll: $('gameAssetSelectAll'),
+    gameAssetClearSel: $('gameAssetClearSel'),
+    gameAssetSelectedCount: $('gameAssetSelectedCount'),
+    gameAssetUseTarget: $('gameAssetUseTarget'),
+    gameAssetUseSelected: $('gameAssetUseSelected'),
     fileSearch: $('fileSearch'),
     automationsList: $('automationsList'),
     automationForm: $('automationForm'),
@@ -101,6 +107,8 @@
     games: [],
     gameAssets: [],
     gameAssetsLoaded: false,
+    gameAssetsAllLoaded: false,
+    selectedAssets: new Set(),
     automations: [],
     memoryPages: [],
     memoryMode: 'idle', // idle | edit | new
@@ -918,6 +926,7 @@
       return;
     }
     for (const site of state.games) els.gamesGrid.appendChild(makeGameCard(site));
+    populateAssetUseTargets();
   }
 
   async function loadGames() {
@@ -931,18 +940,69 @@
     }
   }
 
+  function updateAssetSelectionUi() {
+    const count = state.selectedAssets.size;
+    if (els.gameAssetSelectedCount) els.gameAssetSelectedCount.textContent = `${count} selected`;
+    if (els.gameAssetUseSelected) {
+      els.gameAssetUseSelected.disabled = count === 0;
+      els.gameAssetUseSelected.textContent = count ? `🎮 Use selected (${count})` : '🎮 Use selected';
+    }
+    if (els.gameAssetSelectAll) {
+      const allSelected = state.gameAssets.length > 0 && state.gameAssets.every((a) => state.selectedAssets.has(a.id));
+      els.gameAssetSelectAll.textContent = allSelected ? '☑ Unselect all' : '☑ Select all 300';
+    }
+    if (els.gameAssetsGrid) {
+      els.gameAssetsGrid.querySelectorAll('.game-asset-card').forEach((card) => {
+        const id = card.dataset.assetId;
+        const box = card.querySelector('.game-asset-check');
+        if (box) box.checked = state.selectedAssets.has(id);
+        card.classList.toggle('selected', state.selectedAssets.has(id));
+      });
+    }
+  }
+
+  function populateAssetUseTargets() {
+    if (!els.gameAssetUseTarget) return;
+    const current = els.gameAssetUseTarget.value;
+    els.gameAssetUseTarget.innerHTML = '<option value="">New game (build)</option>';
+    for (const site of state.games || []) {
+      const opt = document.createElement('option');
+      opt.value = site.slug;
+      opt.textContent = `Add to: ${site.title || site.slug}`;
+      els.gameAssetUseTarget.appendChild(opt);
+    }
+    if (current && [...els.gameAssetUseTarget.options].some((o) => o.value === current)) {
+      els.gameAssetUseTarget.value = current;
+    }
+  }
+
   function renderGameAssets() {
     if (!els.gameAssetsGrid) return;
     els.gameAssetsGrid.innerHTML = '';
     if (!state.gameAssets.length) {
       els.gameAssetsGrid.innerHTML = '<div class="empty-hint">Koi asset nahi mila. Try "rock", "tree", "brick" or "metal".</div>';
+      updateAssetSelectionUi();
       return;
     }
     for (const asset of state.gameAssets) {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'game-asset-card';
-      card.title = `Ask Max AI to use ${asset.name} in a game`;
+      card.dataset.assetId = asset.id;
+      card.title = `Preview and use ${asset.name} in a game`;
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.className = 'game-asset-check';
+      check.title = 'Select asset';
+      check.setAttribute('aria-label', `Select ${asset.name || asset.id}`);
+      check.checked = state.selectedAssets.has(asset.id);
+      check.addEventListener('click', (ev) => ev.stopPropagation());
+      check.addEventListener('change', () => {
+        if (check.checked) state.selectedAssets.add(asset.id);
+        else state.selectedAssets.delete(asset.id);
+        updateAssetSelectionUi();
+      });
+      card.appendChild(check);
       const thumb = document.createElement('div');
       thumb.className = 'game-asset-thumb';
       const img = document.createElement('img');
@@ -972,6 +1032,7 @@
       card.addEventListener('click', () => openAssetModal(asset));
       els.gameAssetsGrid.appendChild(card);
     }
+    updateAssetSelectionUi();
   }
 
   function assetBuildPrompt(asset, existingSlug = '') {
@@ -1069,25 +1130,39 @@
     els.previewModal.classList.remove('hidden');
   }
 
-  async function loadGameAssets(query = '', category = '') {
+  async function loadGameAssets(query = '', category = '', { all = false } = {}) {
     if (!els.gameAssetsGrid) return;
-    els.gameAssetsGrid.innerHTML = '<div class="empty-hint">Assets search ho rahe hain…</div>';
+    els.gameAssetsGrid.innerHTML = '<div class="empty-hint">Assets load ho rahe hain…</div>';
     try {
       const q = encodeURIComponent(query || '');
       const cat = encodeURIComponent(category || '');
-      const data = await api(`/api/game-assets?q=${q}&type=both&category=${cat}&limit=36`);
+      const limit = all ? 300 : 36;
+      const data = await api(`/api/game-assets?q=${q}&type=both&category=${cat}&limit=${limit}`);
       state.gameAssets = data.assets || [];
       state.gameAssetsLoaded = true;
+      state.gameAssetsAllLoaded = all && state.gameAssets.length >= 300;
       renderGameAssets();
       if (els.gameAssetNote) {
         const total = data.total ?? data.catalogCount ?? data.count ?? state.gameAssets.length;
         const shown = data.returned ?? state.gameAssets.length;
         const src = data.source === 'fallback' ? 'local catalog (offline fallback)' : data.source === 'polyhaven' ? 'catalog + live Poly Haven' : 'Max AI catalog';
-        els.gameAssetNote.textContent = `${total} assets in library · showing ${shown} from ${src}. Click any asset to ask Max AI to use it in your game.`;
+        els.gameAssetNote.textContent = `${total} assets in library · showing ${shown} from ${src}. Click any asset to preview/use, ya checkbox se select karke ek saath lagao.`;
       }
     } catch (err) {
       if (els.gameAssetsGrid) els.gameAssetsGrid.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
     }
+  }
+
+  function selectedAssetPrompt() {
+    const ids = [...state.selectedAssets];
+    const slug = els.gameAssetUseTarget ? els.gameAssetUseTarget.value : '';
+    const all = ids.length >= 300;
+    if (!ids.length) return '';
+    const idList = ids.length > 40 ? `${ids.slice(0, 40).join(', ')}, ... (${ids.length} total)` : ids.join(', ');
+    if (slug) {
+      return `Load ${all ? 'ALL 300' : ids.length} selected game assets (${idList}) into my existing game "${slug}" (sites/${slug}/) in one batch: call bundle_game_assets({ slug: "${slug}", ${all ? 'all: true' : `asset_ids: ${JSON.stringify(ids)}`} }) and download any Poly Haven files needed with download_game_asset. Follow the 3d-game-design skill, place the assets in the world correctly with no errors (RA.build with RA.has fallback for procedural, ./assets/ relative paths for downloaded files, no CDN/hotlink), re-publish with host_site for the same slug, verify the live URL/assets return 200, and reply with the live URL.`;
+    }
+    return `Build a complete playable 3D game using ${all ? 'ALL 300 assets from the library' : `these ${ids.length} selected assets: ${idList}`}. First call bundle_game_assets with ${all ? 'all: true (all 300 assets)' : `asset_ids: ${JSON.stringify(ids)}`} for the game slug; use the 3d-game-design skill, load procedural assets via RA.build/RA.has fallback, download Poly Haven assets only via download_game_asset into ./assets/ with procedural fallbacks, place assets across the world so many are visible, publish with create_3d_game/host_site, verify the live URL and reply with the live URL and controls.`;
   }
 
   /* ---------------- automations ---------------- */
@@ -2489,6 +2564,34 @@
   if (els.gameAssetCategory) {
     els.gameAssetCategory.addEventListener('change', () => {
       loadGameAssets(els.gameAssetSearch ? els.gameAssetSearch.value : '', els.gameAssetCategory.value);
+    });
+  }
+  if (els.gameAssetLoadAll) {
+    els.gameAssetLoadAll.addEventListener('click', () => loadGameAssets('', '', { all: true }));
+  }
+  if (els.gameAssetSelectAll) {
+    els.gameAssetSelectAll.addEventListener('click', async () => {
+      const allSelected = state.gameAssets.length > 0 && state.gameAssets.every((a) => state.selectedAssets.has(a.id));
+      if (allSelected) {
+        state.selectedAssets.clear();
+        updateAssetSelectionUi();
+        return;
+      }
+      if (!state.gameAssetsAllLoaded) await loadGameAssets('', '', { all: true });
+      for (const asset of state.gameAssets) state.selectedAssets.add(asset.id);
+      updateAssetSelectionUi();
+    });
+  }
+  if (els.gameAssetClearSel) {
+    els.gameAssetClearSel.addEventListener('click', () => {
+      state.selectedAssets.clear();
+      updateAssetSelectionUi();
+    });
+  }
+  if (els.gameAssetUseSelected) {
+    els.gameAssetUseSelected.addEventListener('click', () => {
+      const prompt = selectedAssetPrompt();
+      if (prompt) sendMessage(prompt);
     });
   }
   if (els.previewClose) els.previewClose.addEventListener('click', closePreview);

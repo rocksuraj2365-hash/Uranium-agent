@@ -2516,3 +2516,14 @@ textarea {
   .asset-modal { grid-template-columns: 1fr; }
   .asset-modal-img { max-height: 220px; }
 }
+
+/* Asset multi-select toolbar */
+.game-asset-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 12px; }
+.game-asset-selected-count { font-size: 12px; color: var(--muted); padding: 0 2px; }
+.game-asset-card { position: relative; }
+.game-asset-card.selected { border-color: var(--accent, #58a6ff); box-shadow: 0 0 0 1px var(--accent, #58a6ff) inset; }
+.game-asset-check { position: absolute; top: 8px; left: 8px; z-index: 2; width: 18px; height: 18px; accent-color: var(--accent, #58a6ff); cursor: pointer; }
+@media (max-width: 640px) {
+  .game-asset-toolbar .btn { flex: 1 1 auto; }
+  .game-asset-selected-count { width: 100%; }
+}
