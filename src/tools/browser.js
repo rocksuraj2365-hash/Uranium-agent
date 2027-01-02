@@ -357,8 +357,8 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
   const target = await resolveBrowserTarget(args, { config, env });
   // Game mode defaults to a lighter viewport: software WebGL + small shadow maps
   // fit the Render free instance (512MB) reliably, while websites stay 1280x800.
-  const defaultWidth = args.play ? 400 : 1280;
-  const defaultHeight = args.play ? 250 : 800;
+  const defaultWidth = args.play ? 360 : 1280;
+  const defaultHeight = args.play ? 225 : 800;
   const width = clampInt(args.width, defaultWidth, 320, 2560);
   const height = clampInt(args.height, defaultHeight, 180, 1600);
   const waitMs = clampInt(args.wait_ms, args.play ? 800 : 1200, 0, 15000);
@@ -409,7 +409,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
       });
     }
 
-    const captureTimeoutMs = clampInt(args.capture_timeout_ms, 60000, 10000, 120000);
+    const captureTimeoutMs = clampInt(args.capture_timeout_ms, args.play ? 90000 : 60000, 10000, 150000);
     const timeoutPromise = new Promise((_, reject) => {
       deadlineTimer = setTimeout(() => {
         try {
@@ -460,6 +460,11 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
         // 1) Headless pointer lock can hang/crash targets; games have drag-look fallback.
         // 2) Force software-friendly WebGL settings (no MSAA, 1x pixel ratio) to cut GPU memory.
         await page.evaluateOnNewDocument(() => {
+          try {
+            window.__MAX_CAPTURE__ = true;
+          } catch {
+            /* ignore */
+          }
           try {
             Element.prototype.requestPointerLock = function requestPointerLock() {
               return Promise.resolve();
@@ -570,10 +575,14 @@ async function captureScreenshotsWithRetry(args = {}, opts = {}, attempt = 0) {
     return await captureScreenshotsOnce(args, opts);
   } catch (err) {
     const msg = String(err?.message || err);
-    if (attempt < 2 && isRetryableCaptureError(msg)) {
+    const isTimeout = /timed out|Timeout/i.test(msg);
+    const hasPartial = Boolean(err?.partialResult?.screenshots?.length);
+    if (isTimeout && hasPartial) return err.partialResult;
+    const maxAttempts = isTimeout ? 1 : 2;
+    if (attempt < maxAttempts && isRetryableCaptureError(msg)) {
       const isPlay = Boolean(args.play);
-      const baseW = clampInt(args.width, isPlay ? 400 : 1280, 320, 2560);
-      const baseH = clampInt(args.height, isPlay ? 250 : 800, 180, 1600);
+      const baseW = clampInt(args.width, isPlay ? 360 : 1280, 320, 2560);
+      const baseH = clampInt(args.height, isPlay ? 225 : 800, 180, 1600);
       const factor = attempt === 0 ? (isPlay ? 0.9 : 0.78) : (isPlay ? 0.8 : 0.65);
       const w = Math.max(isPlay ? 320 : 640, Math.min(baseW, Math.round(baseW * factor)));
       const h = Math.max(isPlay ? 180 : 400, Math.min(baseH, Math.round(baseH * factor)));

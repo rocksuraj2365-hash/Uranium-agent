@@ -45,10 +45,18 @@ function paletteFor(theme) {
 /* DOM, renderer, scene, lights                                        */
 /* ------------------------------------------------------------------ */
 const canvas = $('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+// Capture mode (headless browser screenshot) skips MSAA + shadows for low-CPU/512MB hosts.
+const CAPTURE_MODE = (() => {
+  try {
+    return window.__MAX_CAPTURE__ === true || /[?&]max_capture=1/.test(location.search);
+  } catch {
+    return false;
+  }
+})();
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !CAPTURE_MODE, powerPreference: 'high-performance' });
+renderer.setPixelRatio(CAPTURE_MODE ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !CAPTURE_MODE;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
@@ -64,8 +72,8 @@ const hemi = new THREE.HemisphereLight(palette.sky, palette.ground, 0.9);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(palette.sun, 2.3);
 sun.position.set(24, 38, 20);
-sun.castShadow = true;
-const shadowSize = window.innerWidth < 500 ? 512 : window.innerWidth < 900 ? 1024 : 2048;
+sun.castShadow = !CAPTURE_MODE;
+const shadowSize = CAPTURE_MODE ? 256 : window.innerWidth < 500 ? 512 : window.innerWidth < 900 ? 1024 : 2048;
 sun.shadow.mapSize.set(shadowSize, shadowSize);
 sun.shadow.camera.near = 1;
 sun.shadow.camera.far = 140;
@@ -103,7 +111,7 @@ scene.add(skyDome);
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(CAPTURE_MODE ? 1 : Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
