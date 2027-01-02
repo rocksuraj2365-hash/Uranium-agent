@@ -197,8 +197,8 @@ For any asset id not listed, call `search_game_assets` or `get_game_asset` inste
 - [ ] Real GLTF loads use `assets/asset-loader.js` with local `./assets/...` paths, `await`/`waitAll()` before gameplay, and a procedural `fallback` id; no bare `'three'` imports and no remote asset URLs.
 - [ ] Site is under 25MB.
 - [ ] Open `/sites/<slug>/` (or curl) and confirm HTML/JS/vendor/assets return 200.
-- [ ] If a headless browser is available, load the game and check for console/page errors and that canvas renders.
-- [ ] Reply with the live URL, genre, controls and mobile note.
+- [ ] create_3d_game returns gameplay screenshots automatically; if missing or after edits, call `browser_screenshot({site:"<slug>", play:true})` and check the inline screenshots + `consoleErrors` (no blank canvas / JS errors).
+- [ ] Reply with the live URL, genre, controls, mobile note, and mention the screenshots shown in chat.
 
 ## 12. Publishing
 - `create_3d_game` returns `<public-base>/sites/<slug>/`; verify with `list_3d_games` (filters `kind: "game"`).

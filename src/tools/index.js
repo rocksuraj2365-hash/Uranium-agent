@@ -5,6 +5,7 @@ import { createZipTool, listGeneratedFilesTool } from './files.js';
 import { AUTOMATION_TOOL_DEFINITIONS, createAutomationHandlers } from './automations.js';
 import { HOSTING_TOOL_DEFINITIONS, createHostingHandlers } from './hosting.js';
 import { GAME_TOOL_DEFINITIONS, createGameHandlers } from './game.js';
+import { BROWSER_TOOL_DEFINITIONS, createBrowserHandlers } from './browser.js';
 import {
   SUBAGENT_PROFILE_TOOL_DEFINITIONS,
   SUBAGENT_ASYNC_TOOL_DEFINITIONS,
@@ -300,6 +301,7 @@ export const TOOL_DEFINITIONS = [
   ...HOSTING_TOOL_DEFINITIONS,
   ...DEPLOY_TOOL_DEFINITIONS,
   ...GAME_TOOL_DEFINITIONS,
+  ...BROWSER_TOOL_DEFINITIONS,
   fn(
     'generate_image',
     'Generate an image from a text prompt using Gemini image models and save it under generated/. Returns the saved file path.',
@@ -502,6 +504,7 @@ export function createToolkit({ config, runSubagent, runAutomationNow, runtime =
   const hostingHandlers = createHostingHandlers({ config });
   const deployHandlers = createDeployHandlers({ config, fetchImpl, hostSite: hostingHandlers.host_site });
   const gameHandlers = createGameHandlers({ config, fetchImpl });
+  const browserHandlers = createBrowserHandlers({ config });
 
   const handlers = {
     async bash(args) {
@@ -601,6 +604,7 @@ export function createToolkit({ config, runSubagent, runAutomationNow, runtime =
     ...hostingHandlers,
     ...deployHandlers,
     ...gameHandlers,
+    ...browserHandlers,
     async generate_image(args) {
       return generateImage(args, { config, fetchImpl });
     },

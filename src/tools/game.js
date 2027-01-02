@@ -9,6 +9,7 @@ import {
   normalizeSitePath,
 } from '../hosting.js';
 import { assertPublicUrlResolved } from './net-guard.js';
+import { captureScreenshots } from './browser.js';
 import { buildGameFiles, GAME_GENRES, GENRE_LABELS, GENRE_CONTROLS } from './game-templates.js';
 import { generateImage } from './image.js';
 import {
@@ -417,6 +418,16 @@ export function createGameHandlers({ config, fetchImpl = globalThis.fetch }) {
         entry: 'index.html',
       });
       const url = `${publicBase()}/sites/${site.slug}/`;
+      let screenshot = null;
+      let screenshotError = null;
+      try {
+        screenshot = await captureScreenshots(
+          { site: site.slug, width: 1280, height: 800, wait_ms: 1500, play: true },
+          { config }
+        );
+      } catch (err) {
+        screenshotError = err?.message || String(err);
+      }
       return {
         ok: true,
         url,
@@ -433,7 +444,10 @@ export function createGameHandlers({ config, fetchImpl = globalThis.fetch }) {
         playable: true,
         assetLibrary: GAME_ASSET_COUNT,
         runtimeAssets: RUNTIME_CATALOG.length,
-        note: `Complete playable 3D ${GENRE_LABELS[genre]} published (${site.fileCount} files, ${Math.round(site.size / 1024)}KB). Live at ${url} — open it in a browser. Three.js + 116 procedural runtime assets are bundled locally so it works offline. Re-run create_3d_game or host_site with the same slug to update.`,
+        screenshots: screenshot?.screenshots || [],
+        consoleErrors: screenshot?.consoleErrors || [],
+        screenshotError,
+        note: `Complete playable 3D ${GENRE_LABELS[genre]} published (${site.fileCount} files, ${Math.round(site.size / 1024)}KB). Live at ${url} — open it in a browser. Three.js + 116 procedural runtime assets are bundled locally so it works offline. Re-run create_3d_game or host_site with the same slug to update.${screenshot?.screenshots?.length ? ' Gameplay screenshots are shown inline in chat.' : ''}`,
       };
     },
 

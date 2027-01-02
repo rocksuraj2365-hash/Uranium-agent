@@ -4,6 +4,7 @@ import {
   resolvePublicBase,
   validateSlug,
 } from '../hosting.js';
+import { captureScreenshots } from './browser.js';
 
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
@@ -83,6 +84,16 @@ export function createHostingHandlers({ config }) {
         entry: args.entry,
       });
       const url = `${publicBase()}/sites/${site.slug}/`;
+      let screenshot = null;
+      let screenshotError = null;
+      try {
+        screenshot = await captureScreenshots(
+          { site: site.slug, width: 1280, height: 800, wait_ms: 1200, full_page: args.full_page !== false },
+          { config }
+        );
+      } catch (err) {
+        screenshotError = err?.message || String(err);
+      }
       return {
         url,
         slug: site.slug,
@@ -90,7 +101,11 @@ export function createHostingHandlers({ config }) {
         fileCount: site.fileCount,
         size: site.size,
         entry: site.entry,
-        note: `Published ${site.fileCount} file(s). Live at ${url} — open it in a browser. Re-run host_site with the same slug to update. Static/SPA hosting only (no server processes).`,
+        screenshots: screenshot?.screenshots || [],
+        title: screenshot?.title || site.title,
+        consoleErrors: screenshot?.consoleErrors || [],
+        screenshotError,
+        note: `Published ${site.fileCount} file(s). Live at ${url} — open it in a browser. Re-run host_site with the same slug to update. Static/SPA hosting only (no server processes).${screenshot?.screenshots?.length ? ' A preview screenshot is shown inline in chat.' : ''}`,
       };
     },
     async list_sites() {

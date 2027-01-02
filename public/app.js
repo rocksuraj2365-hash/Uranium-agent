@@ -1863,6 +1863,34 @@
     if (generated.length) {
       const wrap = document.createElement('div');
       wrap.className = 'tool-result-wrap';
+      const imagePaths = generated.filter((p) => /\.(png|jpe?g|webp|gif)$/i.test(p));
+      let shots = null;
+      if (imagePaths.length) {
+        shots = document.createElement('div');
+        shots.className = 'tool-shots';
+        for (const p of imagePaths) {
+          const name = p.replace(/^generated\//, '');
+          const meta = state.files.find((f) => f.name === name) || {};
+          const img = document.createElement('img');
+          img.className = 'tool-shot';
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          img.src = previewUrl(p);
+          img.alt = name;
+          img.title = `${name} — click to zoom`;
+          img.tabIndex = 0;
+          img.setAttribute('role', 'button');
+          const open = () => openPreview(p, name, meta);
+          img.addEventListener('click', open);
+          img.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              open();
+            }
+          });
+          shots.appendChild(img);
+        }
+      }
       const cards = document.createElement('div');
       cards.className = 'file-cards';
       for (const p of generated) {
@@ -1870,7 +1898,7 @@
         const meta = state.files.find((f) => f.name === name) || {};
         cards.appendChild(makeFileCard(name, meta, { path: p }));
       }
-      wrap.append(details, cards);
+      wrap.append(details, ...(shots ? [shots] : []), cards);
       return wrap;
     }
     return details;

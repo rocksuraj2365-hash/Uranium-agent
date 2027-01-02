@@ -25,6 +25,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
       perl \
       libjson-perl \
+      chromium \
+      fonts-liberation \
+      fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # ffuf (static release binary)
