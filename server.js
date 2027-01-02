@@ -97,7 +97,7 @@ const PREVIEW_TYPES = {
 };
 
 const PREVIEW_BLOCKED_PREFIXES = ['.git', 'node_modules', 'data/sessions'];
-const PREVIEW_BLOCKED_FILES = new Set(['.env', 'data/settings.json', 'data/agents.json', 'data/automations.json']);
+const PREVIEW_BLOCKED_FILES = new Set(['.env', 'data/settings.json', 'data/agents.json', 'data/automations.json', 'data/subagent-jobs.json']);
 
 function sendInlinePreview(req, res, abs, stat) {
   const ext = path.extname(abs).toLowerCase();
@@ -425,6 +425,17 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
     env: config.env || process.env,
     fetchImpl,
   });
+  const subagentClients = new Set();
+  const broadcastSubagentEvent = (event) => {
+    for (const client of subagentClients) {
+      try {
+        client.send(event);
+      } catch {
+        /* ignore closed client */
+      }
+    }
+  };
+  if (agent?.runtime?.setEventSink) agent.runtime.setEventSink(broadcastSubagentEvent);
 
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -961,6 +972,84 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
           }
         }
 
+        // ---- Subagent jobs API (async runtime) ----
+        const runtime = agent?.runtime || null;
+        const jobsFileProfileStore = () =>
+          new SubagentProfileStore(config.agentsFile || path.resolve(config.workspaceRoot, 'data', 'agents.json'));
+
+        if (method === 'GET' && pathname === '/api/subagents/events') {
+          const sse = startEventStream(res);
+          subagentClients.add(sse);
+          res.on('close', () => subagentClients.delete(sse));
+          sse.send({ type: 'connected' });
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/subagents/jobs') {
+          if (!runtime) return sendJson(res, 503, { error: 'Subagent runtime is not available.' });
+          const status = url.searchParams.get('status') || null;
+          return sendJson(res, 200, {
+            jobs: runtime.listJobs({ status }),
+            profiles: jobsFileProfileStore().list(),
+          });
+        }
+
+        if (method === 'POST' && pathname === '/api/subagents/jobs') {
+          if (!runtime) return sendJson(res, 503, { error: 'Subagent runtime is not available.' });
+          const body = await readJsonBody(req);
+          try {
+            const briefs = Array.isArray(body.briefs) ? body.briefs : body.goal || body.task || body.message ? [body] : [];
+            const jobs = runtime.spawnBriefs(briefs, {
+              parentSessionId: body.sessionId || null,
+              session: body.sessionId ? store.get(body.sessionId) : null,
+            });
+            return sendJson(res, 202, { ok: true, jobs });
+          } catch (err) {
+            return sendJson(res, 400, { error: err?.message || 'Invalid subagent brief.' });
+          }
+        }
+
+        const subagentJobMatch = pathname.match(/^\/api\/subagents\/jobs\/([^/]+)$/);
+        if (method === 'GET' && subagentJobMatch) {
+          if (!runtime) return sendJson(res, 503, { error: 'Subagent runtime is not available.' });
+          const job = runtime.readJob(subagentJobMatch[1]);
+          if (!job) return sendJson(res, 404, { error: 'Subagent job not found.' });
+          return sendJson(res, 200, { job });
+        }
+
+        const subagentStopMatch = pathname.match(/^\/api\/subagents\/jobs\/([^/]+)\/stop$/);
+        if (method === 'POST' && subagentStopMatch) {
+          if (!runtime) return sendJson(res, 503, { error: 'Subagent runtime is not available.' });
+          try {
+            const result = runtime.stopJob(subagentStopMatch[1]);
+            return sendJson(res, 200, result);
+          } catch (err) {
+            return sendJson(res, 404, { error: err?.message || 'Subagent job not found.' });
+          }
+        }
+
+        const subagentMessageMatch = pathname.match(/^\/api\/subagents\/jobs\/([^/]+)\/message$/);
+        if (method === 'POST' && subagentMessageMatch) {
+          if (!runtime) return sendJson(res, 503, { error: 'Subagent runtime is not available.' });
+          const body = await readJsonBody(req);
+          const jobId = subagentMessageMatch[1];
+          const existing = runtime.get(jobId);
+          if (!existing) return sendJson(res, 404, { error: 'Subagent job not found.' });
+          const parentSession = existing.parentSessionId ? store.get(existing.parentSessionId) : null;
+          try {
+            const result = runtime.messageAgent(
+              { ...body, target: jobId },
+              {
+                parentSessionId: existing.parentSessionId || body.sessionId || null,
+                session: parentSession,
+              }
+            );
+            return sendJson(res, 200, result);
+          } catch (err) {
+            return sendJson(res, 400, { error: err?.message || 'Invalid message.' });
+          }
+        }
+
         // ---- Subagent profiles API ----
         if (method === 'GET' && pathname === '/api/subagents') {
           const profileStore = new SubagentProfileStore(config.agentsFile || path.resolve(config.workspaceRoot, 'data', 'agents.json'));
@@ -980,6 +1069,7 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
                 : typeof body.allowedTools === 'string'
                   ? body.allowedTools.split(',').map((t) => t.trim()).filter(Boolean)
                   : [],
+              deploy: Boolean(body.deploy),
             });
             return sendJson(res, 201, { ok: true, profile });
           } catch (err) {

@@ -40,7 +40,7 @@ export class SubagentProfileStore {
     return this._read().find((p) => p.name === key || p.name === String(name).trim()) || null;
   }
 
-  create({ name, description, systemPrompt, allowedTools } = {}) {
+  create({ name, description, systemPrompt, allowedTools, deploy } = {}) {
     const key = cleanName(name);
     if (!key) throw new Error('profile name is required (letters, numbers, - _ .).');
     const prompt = String(systemPrompt ?? '').trim();
@@ -52,6 +52,7 @@ export class SubagentProfileStore {
       description: String(description ?? '').trim(),
       systemPrompt: prompt,
       allowedTools: Array.isArray(allowedTools) ? allowedTools.map(String) : [],
+      deploy: Boolean(deploy),
       createdAt: new Date().toISOString(),
     };
     list.push(profile);
@@ -59,7 +60,7 @@ export class SubagentProfileStore {
     return profile;
   }
 
-  upsert({ name, description, systemPrompt, allowedTools } = {}) {
+  upsert({ name, description, systemPrompt, allowedTools, deploy } = {}) {
     const key = cleanName(name);
     if (!key) throw new Error('profile name is required (letters, numbers, - _ .).');
     const prompt = String(systemPrompt ?? '').trim();
@@ -71,6 +72,7 @@ export class SubagentProfileStore {
       description: String(description ?? '').trim(),
       systemPrompt: prompt,
       allowedTools: Array.isArray(allowedTools) ? allowedTools.map(String) : [],
+      deploy: Boolean(deploy),
       createdAt: idx >= 0 ? list[idx].createdAt : new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

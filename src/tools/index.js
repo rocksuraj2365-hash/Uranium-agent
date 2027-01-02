@@ -5,7 +5,13 @@ import { createZipTool, listGeneratedFilesTool } from './files.js';
 import { AUTOMATION_TOOL_DEFINITIONS, createAutomationHandlers } from './automations.js';
 import { HOSTING_TOOL_DEFINITIONS, createHostingHandlers } from './hosting.js';
 import { GAME_TOOL_DEFINITIONS, createGameHandlers } from './game.js';
-import { SUBAGENT_PROFILE_TOOL_DEFINITIONS, createSubagentProfileHandlers } from './subagents.js';
+import {
+  SUBAGENT_PROFILE_TOOL_DEFINITIONS,
+  SUBAGENT_ASYNC_TOOL_DEFINITIONS,
+  createSubagentProfileHandlers,
+  createAsyncSubagentHandlers,
+} from './subagents.js';
+import { DEPLOY_TOOL_DEFINITIONS, createDeployHandlers } from './deploy.js';
 import { webSearch, webFetch, webNewsSearch, webImageSearch } from './web.js';
 import { remember, recall } from './memory.js';
 import { rememberFact, recallFacts, updateProfile, readMemoryIndex } from './memory-wiki.js';
@@ -290,7 +296,9 @@ export const TOOL_DEFINITIONS = [
   ),
   ...AUTOMATION_TOOL_DEFINITIONS,
   ...SUBAGENT_PROFILE_TOOL_DEFINITIONS,
+  ...SUBAGENT_ASYNC_TOOL_DEFINITIONS,
   ...HOSTING_TOOL_DEFINITIONS,
+  ...DEPLOY_TOOL_DEFINITIONS,
   ...GAME_TOOL_DEFINITIONS,
   fn(
     'generate_image',
@@ -477,14 +485,22 @@ export const TOOL_DEFINITIONS = [
 ];
 
 export const TOOL_NAMES = TOOL_DEFINITIONS.map((t) => t.function.name);
-export const SUBAGENT_BLOCKED_TOOLS = new Set(['spawn_subagent']);
+export const SUBAGENT_BLOCKED_TOOLS = new Set([
+  'spawn_subagent',
+  'spawn_subagents',
+  'message_agent',
+  'steer_subagent',
+  'stop_subagent',
+]);
 
-export function createToolkit({ config, runSubagent, runAutomationNow, fetchImpl = globalThis.fetch }) {
+export function createToolkit({ config, runSubagent, runAutomationNow, runtime = null, fetchImpl = globalThis.fetch }) {
   const root = config.workspaceRoot;
   const fsOpts = { maxOutput: config.maxToolOutput };
   const automationHandlers = createAutomationHandlers({ config, runAutomationNowFn: runAutomationNow });
   const profileHandlers = createSubagentProfileHandlers({ config, runSubagent });
+  const asyncSubagentHandlers = createAsyncSubagentHandlers({ config, runtime });
   const hostingHandlers = createHostingHandlers({ config });
+  const deployHandlers = createDeployHandlers({ config, fetchImpl, hostSite: hostingHandlers.host_site });
   const gameHandlers = createGameHandlers({ config, fetchImpl });
 
   const handlers = {
@@ -581,7 +597,9 @@ export function createToolkit({ config, runSubagent, runAutomationNow, fetchImpl
     },
     ...automationHandlers,
     ...profileHandlers,
+    ...asyncSubagentHandlers,
     ...hostingHandlers,
+    ...deployHandlers,
     ...gameHandlers,
     async generate_image(args) {
       return generateImage(args, { config, fetchImpl });

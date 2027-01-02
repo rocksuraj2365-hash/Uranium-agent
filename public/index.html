@@ -333,14 +333,29 @@
               <div class="section-head">
                 <div>
                   <h2 class="section-title">🤖 Subagents</h2>
-                  <p class="section-sub">Named reusable profiles stored in <code>data/agents.json</code>.</p>
+                  <p class="section-sub">Async background jobs + reusable profiles. Max AI can <code>spawn_subagents</code>, <code>message_agent</code>, steer/stop them, and completion results auto-post into Chat. Briefs with <code>deployOnComplete</code> (or profiles with deploy enabled) auto-deploy via <code>deploy_service</code>.</p>
                 </div>
+                <div class="section-actions">
+                  <button id="subagentsRefresh" class="btn btn-ghost btn-sm" type="button">↻ Refresh</button>
+                </div>
+              </div>
+              <div class="subagent-jobs-head">
+                <h3>⚡ Subagent jobs</h3>
+                <span class="subagent-hint">Auto-deploy supported · results appear as cards in Chat</span>
+              </div>
+              <div id="subagentsJobs" class="cards-list subagent-jobs">
+                <div class="empty-hint">No subagent jobs yet. Ask Max AI to delegate a task with spawn_subagents.</div>
+              </div>
+              <div class="subagent-jobs-head">
+                <h3>🧩 Profiles</h3>
+                <span class="subagent-hint">Stored in <code>data/agents.json</code></span>
               </div>
               <form id="subagentForm" class="automation-form">
                 <input id="subName" type="text" placeholder="Profile name (e.g. researcher)" maxlength="60" required />
                 <input id="subDescription" type="text" placeholder="Short description" maxlength="200" />
                 <textarea id="subPrompt" rows="3" placeholder="System prompt / role instructions…" required></textarea>
                 <input id="subTools" type="text" placeholder="Allowed tools (comma separated, optional — e.g. web_search, read_file)" />
+                <label class="subagent-deploy-toggle"><input id="subDeploy" type="checkbox" /> Allow auto-deploy on completion (deploy_service)</label>
                 <button class="btn btn-primary btn-sm" type="submit">+ Create subagent profile</button>
               </form>
               <div id="subagentsList" class="cards-list">
@@ -396,6 +411,13 @@
                     <span>Empty = provider default. Applies to future AI calls without restart.</span>
                   </div>
                   <input id="setModel" class="input" type="text" placeholder="e.g. gemini-2.5-flash" />
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <b>Subagent auto-deploy</b>
+                    <span>Subagent briefs with deployOnComplete or profiles with deploy enabled call <code>deploy_service</code> automatically (needs RENDER_API_KEY in env).</span>
+                  </div>
+                  <span class="badge badge-muted">Render</span>
                 </div>
                 <div class="setting-row column">
                   <div class="setting-label">

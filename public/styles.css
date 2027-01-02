@@ -1891,6 +1891,7 @@ textarea {
 .badge.on { color: var(--accent); border-color: rgba(126, 231, 135, 0.35); background: rgba(126, 231, 135, 0.08); }
 .badge.warn { color: var(--warn); border-color: rgba(240, 180, 41, 0.35); background: rgba(240, 180, 41, 0.08); }
 .badge.err { color: var(--danger); border-color: rgba(255, 107, 107, 0.35); background: rgba(255, 107, 107, 0.08); }
+.badge-muted { color: #b8c7d9; border-color: rgba(148, 163, 184, 0.35); background: rgba(148, 163, 184, 0.08); }
 .memory-textarea {
   width: 100%;
   min-height: 280px;
@@ -2413,4 +2414,89 @@ textarea {
   .game-template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .game-asset-search { flex-wrap: wrap; }
   .game-asset-search .search-input { max-width: none; width: 100%; }
+}
+
+/* ---- Async subagent jobs + completion cards ---- */
+.subagent-jobs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 18px 0 8px;
+}
+.subagent-jobs-head h3 { margin: 0; font-size: 14px; letter-spacing: .02em; }
+.subagent-hint { font-size: 11.5px; color: var(--muted); }
+.subagent-deploy-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #b8c7d9;
+}
+.subagent-job-card { border-left: 3px solid #3b82f6; }
+.subagent-job-card.job-completed { border-left-color: #22c55e; }
+.subagent-job-card.job-failed { border-left-color: #ef4444; }
+.subagent-job-card.job-cancelled { border-left-color: #94a3b8; }
+.subagent-job-card.job-running { border-left-color: #f59e0b; }
+.subagent-job-meta { font-size: 11px; color: var(--muted); font-family: var(--mono); word-break: break-word; }
+.subagent-progress { font-size: 12.5px; color: #9ecbff; }
+.subagent-result-preview {
+  white-space: pre-wrap;
+  font-size: 12.5px;
+  color: #d6e2ef;
+  background: rgba(0,0,0,.22);
+  border: 1px solid rgba(255,255,255,.06);
+  border-radius: 8px;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+}
+.subagent-error { font-size: 12.5px; color: #fca5a5; }
+.subagent-deploy { font-size: 12px; color: #86efac; }
+.subagent-deploy.failed { color: #fca5a5; }
+.subagent-job-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.job-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  border: 1px solid rgba(255,255,255,.14);
+  color: #cbd5e1;
+  background: rgba(148,163,184,.14);
+}
+.job-badge-queued { color: #cbd5e1; }
+.job-badge-running { color: #fcd34d; border-color: rgba(245,158,11,.4); background: rgba(245,158,11,.12); }
+.job-badge-completed { color: #86efac; border-color: rgba(34,197,94,.4); background: rgba(34,197,94,.12); }
+.job-badge-failed { color: #fca5a5; border-color: rgba(239,68,68,.4); background: rgba(239,68,68,.12); }
+.job-badge-cancelled { color: #94a3b8; }
+
+.subagent-result-card {
+  margin: 10px 0 10px 44px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(96,165,250,.35);
+  background: linear-gradient(180deg, rgba(30,64,175,.18), rgba(15,23,42,.4));
+}
+.subagent-result-card.status-failed { border-color: rgba(239,68,68,.4); }
+.subagent-result-card.status-cancelled { border-color: rgba(148,163,184,.35); }
+.subagent-result-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.subagent-result-title { font-weight: 700; font-size: 13px; color: #bfdbfe; }
+.subagent-result-meta { font-size: 10.5px; color: var(--muted); font-family: var(--mono); margin-top: 2px; }
+.subagent-result-body { margin-top: 8px; font-size: 13.5px; }
+.subagent-result-blockers {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #fcd34d;
+  background: rgba(245,158,11,.1);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+@media (max-width: 640px) {
+  .subagent-result-card { margin-left: 0; }
+  .subagent-jobs-head { align-items: flex-start; flex-direction: column; }
 }

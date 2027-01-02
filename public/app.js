@@ -60,7 +60,10 @@
     subDescription: $('subDescription'),
     subPrompt: $('subPrompt'),
     subTools: $('subTools'),
+    subDeploy: $('subDeploy'),
     subagentsList: $('subagentsList'),
+    subagentsJobs: $('subagentsJobs'),
+    subagentsRefresh: $('subagentsRefresh'),
     settingsForm: $('settingsForm'),
     setAutoApprove: $('setAutoApprove'),
     setTargets: $('setTargets'),
@@ -104,6 +107,8 @@
     memoryShowPreview: false,
     skills: [],
     subagents: [],
+    subagentJobs: [],
+    subagentEventsStarted: false,
     settings: null,
   };
 
@@ -116,7 +121,7 @@
     automations: { title: 'Automations', sub: 'scheduled prompts' },
     memory: { title: 'Memory', sub: 'profile · preferences · topics' },
     skills: { title: 'Skills', sub: 'SKILL.md library' },
-    subagents: { title: 'Subagents', sub: 'reusable agent profiles' },
+    subagents: { title: 'Subagents', sub: 'async jobs · profiles · auto-deploy' },
     settings: { title: 'Settings', sub: 'safe runtime settings' },
   };
 
@@ -1259,6 +1264,98 @@
   }
 
   /* ---------------- subagents ---------------- */
+  function statusBadge(status) {
+    const s = String(status || 'queued');
+    const badge = document.createElement('span');
+    badge.className = `job-badge job-badge-${s}`;
+    badge.textContent = s;
+    return badge;
+  }
+
+  function renderSubagentJobs() {
+    if (!els.subagentsJobs) return;
+    els.subagentsJobs.innerHTML = '';
+    if (!state.subagentJobs.length) {
+      els.subagentsJobs.innerHTML = '<div class="empty-hint">No subagent jobs yet. Ask Max AI to delegate a task with spawn_subagents.</div>';
+      return;
+    }
+    for (const job of state.subagentJobs) {
+      const card = document.createElement('div');
+      card.className = `subagent-card subagent-job-card job-${job.status}`;
+      const head = document.createElement('div');
+      head.className = 'subagent-head';
+      const title = document.createElement('div');
+      title.className = 'subagent-name';
+      title.textContent = `⚡ ${job.title || job.id}`;
+      head.append(title, statusBadge(job.status));
+      const meta = document.createElement('div');
+      meta.className = 'subagent-job-meta';
+      meta.textContent = `${job.id}${job.profile ? ` · profile: ${job.profile}` : ''}${job.deployOnComplete ? ' · auto-deploy' : ''} · ${formatDate(job.updatedAt)}`;
+      const progress = document.createElement('div');
+      progress.className = 'subagent-progress';
+      progress.textContent = job.progress || job.status;
+      card.append(head, meta, progress);
+      if (job.result) {
+        const preview = document.createElement('div');
+        preview.className = 'subagent-result-preview';
+        const text = String(job.result);
+        preview.textContent = text.length > 600 ? `${text.slice(0, 600)}…` : text;
+        card.appendChild(preview);
+      }
+      if (job.error) {
+        const errEl = document.createElement('div');
+        errEl.className = 'subagent-error';
+        errEl.textContent = `⚠ ${job.error}`;
+        card.appendChild(errEl);
+      }
+      if (job.deploy) {
+        const dep = document.createElement('div');
+        dep.className = `subagent-deploy ${job.deploy.ok === false ? 'failed' : 'ok'}`;
+        dep.textContent = job.deploy.ok === false
+          ? `🚀 Deploy failed: ${job.deploy.error || 'unknown error'}`
+          : `🚀 Deployed${job.deploy.serviceId ? ` · ${job.deploy.serviceId}` : ''}${job.deploy.deployId ? ` · ${job.deploy.deployId}` : ''} (${job.deploy.status || 'triggered'})`;
+        card.appendChild(dep);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'subagent-job-actions';
+      if (job.status === 'queued' || job.status === 'running') {
+        const stop = document.createElement('button');
+        stop.className = 'btn btn-deny btn-sm';
+        stop.type = 'button';
+        stop.textContent = '⏹ Stop';
+        stop.addEventListener('click', async () => {
+          try {
+            await api(`/api/subagents/jobs/${encodeURIComponent(job.id)}/stop`, { method: 'POST' });
+            await loadSubagents();
+          } catch (err) {
+            showError(err.message);
+          }
+        });
+        actions.appendChild(stop);
+      }
+      const msgBtn = document.createElement('button');
+      msgBtn.className = 'btn btn-ghost btn-sm';
+      msgBtn.type = 'button';
+      msgBtn.textContent = '💬 Message';
+      msgBtn.addEventListener('click', async () => {
+        const message = prompt(`Message ${job.title || job.id}:`);
+        if (!message || !message.trim()) return;
+        try {
+          await api(`/api/subagents/jobs/${encodeURIComponent(job.id)}/message`, {
+            method: 'POST',
+            body: JSON.stringify({ message: message.trim() }),
+          });
+          await loadSubagents();
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+      actions.appendChild(msgBtn);
+      card.appendChild(actions);
+      els.subagentsJobs.appendChild(card);
+    }
+  }
+
   function renderSubagents() {
     els.subagentsList.innerHTML = '';
     if (!state.subagents.length) {
@@ -1292,7 +1389,7 @@
       desc.textContent = p.description || '(no description)';
       const tools = document.createElement('div');
       tools.className = 'subagent-tools';
-      tools.textContent = `Tools: ${p.allowedTools && p.allowedTools.length ? p.allowedTools.join(', ') : 'default'}`;
+      tools.textContent = `Tools: ${p.allowedTools && p.allowedTools.length ? p.allowedTools.join(', ') : 'default'}${p.deploy ? ' · auto-deploy ON' : ''}`;
       const prompt = document.createElement('pre');
       prompt.className = 'subagent-prompt';
       prompt.textContent = p.systemPrompt;
@@ -1301,13 +1398,87 @@
     }
   }
 
+  async function loadSubagentJobs() {
+    try {
+      const data = await api('/api/subagents/jobs');
+      state.subagentJobs = data.jobs || [];
+      if (Array.isArray(data.profiles) && !state.subagents.length) state.subagents = data.profiles;
+      renderSubagentJobs();
+    } catch {
+      /* runtime may be unavailable in some contexts */
+    }
+  }
+
   async function loadSubagents() {
     try {
       const data = await api('/api/subagents');
       state.subagents = data.profiles || [];
       renderSubagents();
+      await loadSubagentJobs();
     } catch (err) {
       els.subagentsList.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+      await loadSubagentJobs();
+    }
+  }
+
+  function handleSubagentEvent(ev) {
+    if (!ev || !ev.type) return;
+    if (ev.type === 'subagent_job') {
+      if (state.section === 'subagents') loadSubagentJobs();
+      if (ev.job && !state.subagentJobs.some((j) => j.id === ev.job.id)) {
+        state.subagentJobs.unshift(ev.job);
+      } else if (ev.job) {
+        state.subagentJobs = state.subagentJobs.map((j) => (j.id === ev.job.id ? ev.job : j));
+      }
+    } else if (ev.type === 'subagent_message') {
+      if (ev.sessionId && ev.sessionId === state.sessionId && ev.message) {
+        if (!state.messages.some((m) => m.id && m.id === ev.message.id)) {
+          state.messages.push(ev.message);
+          if (!state.busy) renderMessages();
+        }
+      }
+      loadSessions();
+      if (state.section === 'subagents') loadSubagentJobs();
+    }
+  }
+
+  async function connectSubagentEvents() {
+    if (state.subagentEventsStarted) return;
+    state.subagentEventsStarted = true;
+    const headers = { Accept: 'text/event-stream' };
+    if (state.token) headers['x-agent-token'] = state.token;
+    while (true) {
+      try {
+        const res = await fetch('/api/subagents/events', { headers });
+        if (res.status === 401) return;
+        if (!res.ok || !res.body) throw new Error('events unavailable');
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx;
+          while ((idx = buffer.indexOf('\n\n')) >= 0) {
+            const chunk = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            const dataLines = chunk
+              .split('\n')
+              .filter((line) => line.startsWith('data:'))
+              .map((line) => line.slice(5).trimStart());
+            if (!dataLines.length) continue;
+            try {
+              handleSubagentEvent(JSON.parse(dataLines.join('\n')));
+            } catch {
+              /* ignore malformed event */
+            }
+          }
+        }
+      } catch {
+        /* reconnect below */
+      }
+      await new Promise((r) => setTimeout(r, 4000));
     }
   }
 
@@ -1682,6 +1853,37 @@
         bubble.textContent = m.content;
         row.appendChild(bubble);
         els.messages.appendChild(row);
+      } else if (m.role === 'subagent') {
+        const card = document.createElement('div');
+        card.className = `subagent-result-card status-${m.status || 'completed'}`;
+        const head = document.createElement('div');
+        head.className = 'subagent-result-head';
+        const title = document.createElement('div');
+        title.className = 'subagent-result-title';
+        title.textContent = `🤖 Subagent: ${m.title || 'Task'}`;
+        head.append(title, statusBadge(m.status || 'completed'));
+        const meta = document.createElement('div');
+        meta.className = 'subagent-result-meta';
+        meta.textContent = `${m.profile ? `profile: ${m.profile} · ` : ''}${m.jobId || ''}${m.createdAt ? ` · ${formatDate(m.createdAt)}` : ''}`;
+        const body = document.createElement('div');
+        body.className = 'subagent-result-body markdown-body';
+        body.innerHTML = renderMarkdown(m.content || m.result || '');
+        card.append(head, meta, body);
+        if (m.blockers) {
+          const blockers = document.createElement('div');
+          blockers.className = 'subagent-result-blockers';
+          blockers.textContent = `⚠ Blockers: ${m.blockers}`;
+          card.appendChild(blockers);
+        }
+        if (m.deploy) {
+          const dep = document.createElement('div');
+          dep.className = `subagent-deploy ${m.deploy.ok === false ? 'failed' : 'ok'}`;
+          dep.textContent = m.deploy.ok === false
+            ? `🚀 Deploy failed: ${m.deploy.error || 'unknown error'}`
+            : `🚀 Auto-deployed${m.deploy.serviceId ? ` · ${m.deploy.serviceId}` : ''}${m.deploy.status ? ` · ${m.deploy.status}` : ''}`;
+          card.appendChild(dep);
+        }
+        els.messages.appendChild(card);
       } else if (m.role === 'assistant') {
         if (m.content && m.content.trim()) {
           const row = document.createElement('div');
@@ -2092,6 +2294,7 @@
       renderFiles();
     });
   }
+  if (els.subagentsRefresh) els.subagentsRefresh.addEventListener('click', loadSubagents);
   if (els.skillsRefresh) els.skillsRefresh.addEventListener('click', loadSkills);
   if (els.memoryRefresh) els.memoryRefresh.addEventListener('click', loadMemory);
   if (els.memoryNewBtn) els.memoryNewBtn.addEventListener('click', newMemoryPage);
@@ -2133,6 +2336,7 @@
         description: els.subDescription.value.trim(),
         systemPrompt: els.subPrompt.value.trim(),
         allowedTools: els.subTools.value.split(',').map((t) => t.trim()).filter(Boolean),
+        deploy: Boolean(els.subDeploy && els.subDeploy.checked),
       };
       if (!payload.name || !payload.systemPrompt) return;
       try {
@@ -2195,6 +2399,10 @@
   loadSites();
   loadAutomations();
   loadSettings();
+  connectSubagentEvents();
+  setInterval(() => {
+    if (state.section === 'subagents') loadSubagentJobs();
+  }, 4000);
   refresh();
   els.input.focus();
 })();

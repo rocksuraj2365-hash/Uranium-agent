@@ -108,6 +108,7 @@ export function loadConfig(env = process.env) {
     generatedDir: path.resolve(workspaceRoot, env.GENERATED_DIR || 'generated'),
     automationsFile: path.resolve(workspaceRoot, env.AUTOMATIONS_FILE || path.join('data', 'automations.json')),
     agentsFile: path.resolve(workspaceRoot, env.AGENTS_FILE || path.join('data', 'agents.json')),
+    subagentJobsFile: path.resolve(workspaceRoot, env.SUBAGENT_JOBS_FILE || path.join('data', 'subagent-jobs.json')),
     automationLogFile: path.resolve(workspaceRoot, env.AUTOMATION_LOG_FILE || path.join('data', 'automation-runs.log')),
     automationIntervalMs: num(env.AUTOMATION_INTERVAL_MS, 30000),
     automationsEnabled: bool(env.AUTOMATIONS_ENABLED, true),

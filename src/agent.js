@@ -6,6 +6,8 @@ import { makeTitle } from './sessions.js';
 import { SubagentProfileStore } from './subagent-profiles.js';
 import { AutomationStore, runAutomationNow as runAutomationTask } from './automations.js';
 import { applyRuntimeSettings } from './settings.js';
+import { SubagentRuntime } from './subagent-runtime.js';
+import { createDeployHandlers } from './tools/deploy.js';
 
 export const PENDING = 'pending_approval';
 
@@ -152,8 +154,20 @@ function unansweredToolCalls(messages) {
   return messages[lastAssistant].tool_calls.filter((tc) => !answered.has(tc.id));
 }
 
+/** Convert stored session messages (including role:"subagent" cards) to provider-safe messages. */
+export function toProviderMessages(messages) {
+  return (messages || []).map((m) => {
+    if (m.role === 'subagent') {
+      const header = `[Subagent "${m.title || 'Subagent'}" ${m.status || 'completed'}${m.jobId ? ` · ${m.jobId}` : ''}]`;
+      return { role: 'user', content: `${header}\n${String(m.content || m.result || '')}` };
+    }
+    return m;
+  });
+}
+
 export function createAgent({ config, provider, store = null, toolkit: providedToolkit = null }) {
   let toolkit = providedToolkit;
+  let runtime = null;
   let subagentActive = false;
   const activeSessions = new Set();
 
@@ -262,12 +276,20 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
     return runAutomationTask({ store: automationStore, config, runner, id });
   }
 
-  if (!toolkit) {
-    toolkit = createToolkit({ config, runSubagent, runAutomationNow: runAutomationTool });
-  }
-
   function save(session) {
-    if (store && session.id && session.id !== 'subagent') {
+    if (store && session.id && !String(session.id).startsWith('subagent')) {
+      try {
+        // Preserve async subagent completion messages that arrived while this turn was running.
+        const disk = store.get(session.id);
+        if (disk && Array.isArray(disk.messages)) {
+          const seen = new Set(session.messages.filter((m) => m.id).map((m) => m.id));
+          for (const m of disk.messages) {
+            if (m.role === 'subagent' && m.id && !seen.has(m.id)) session.messages.push(m);
+          }
+        }
+      } catch {
+        /* ignore merge errors */
+      }
       try {
         store.save(session);
       } catch {
@@ -355,14 +377,33 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
 
   async function loop(
     session,
-    { isSubagent = false, onDelta = null, signal = null, maxIterations, onEvent = null, allowedTools = null, systemPromptExtra = null, forwardEvents = false } = {}
+    { isSubagent = false, onDelta = null, signal = null, maxIterations, onEvent = null, allowedTools = null, systemPromptExtra = null, forwardEvents = false, getSteering = null } = {}
   ) {
     const limit = maxIterations || config.maxIterations;
     let lastReply = '';
     const emit = (event) =>
       emitEvent(isSubagent && !forwardEvents ? null : onEvent, isSubagent ? { ...event, subagent: true } : event);
+    const injectSteering = async () => {
+      if (typeof getSteering !== 'function') return false;
+      let steers = [];
+      try {
+        steers = (await getSteering()) || [];
+      } catch {
+        steers = [];
+      }
+      let injected = false;
+      for (const text of steers) {
+        if (!text) continue;
+        session.messages.push({ role: 'user', content: `[Parent guidance] ${text}` });
+        injected = true;
+      }
+      if (injected) save(session);
+      return injected;
+    };
 
     for (let step = 0; step < limit; step++) {
+      if (signal?.aborted) return { status: 'cancelled', reply: lastReply || 'Cancelled.', session };
+      await injectSteering();
       // After an approval resume, finish any remaining tool calls from the last assistant message
       // before asking the model for the next step.
       const outstanding = unansweredToolCalls(session.messages);
@@ -372,7 +413,7 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
         continue;
       }
 
-      const trimmed = trimMessages(session.messages, config.maxContextChars);
+      const trimmed = toProviderMessages(trimMessages(session.messages, config.maxContextChars));
       let systemPrompt = buildSystemPrompt(config, { isSubagent });
       if (systemPromptExtra) systemPrompt += `\n\n## Profile instructions\n${systemPromptExtra}`;
       const messages = [{ role: 'system', content: systemPrompt }, ...trimmed];
@@ -396,6 +437,8 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
       if (assistant.content) lastReply = assistant.content;
 
       if (!assistant.tool_calls || assistant.tool_calls.length === 0) {
+        // Guidance may have arrived while the provider call was in flight.
+        if (await injectSteering()) continue;
         await emit({ type: 'status', message: 'Writing reply...' });
         save(session);
         return { status: 'done', reply: assistant.content || '', session };
@@ -517,5 +560,31 @@ export function createAgent({ config, provider, store = null, toolkit: providedT
     }
   }
 
-  return { run, resume, runSubagent, toolkit, config };
+  if (!toolkit) {
+    const deployHandlers = createDeployHandlers({ config });
+    runtime = new SubagentRuntime({
+      config,
+      store,
+      deployService: deployHandlers.deploy_service,
+      runJob: async ({ brief, profile, childSession, signal, onEvent, getSteering }) => {
+        const result = await loop(childSession, {
+          isSubagent: true,
+          allowedTools: brief?.tools?.length ? brief.tools.map(String) : null,
+          maxIterations: Math.min(8, config.maxIterations),
+          onDelta: null,
+          signal,
+          systemPromptExtra: profile?.systemPrompt || null,
+          forwardEvents: true,
+          onEvent,
+          getSteering,
+        });
+        const files = collectFileOutputs(result.session?.messages || []);
+        if (result.status === 'cancelled') return { status: 'cancelled', reply: result.reply };
+        return { status: result.status, reply: result.reply, files };
+      },
+    });
+    toolkit = createToolkit({ config, runSubagent, runAutomationNow: runAutomationTool, runtime });
+  }
+
+  return { run, resume, runSubagent, toolkit, config, runtime };
 }

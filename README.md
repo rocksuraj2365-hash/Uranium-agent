@@ -12,14 +12,15 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 
 - **Do providers, ek interface** — Gemini (`generativelanguage.googleapis.com/v1beta/openai`) aur xAI Grok (`api.x.ai/v1`), dono OpenAI-compatible chat completions + tool calling use karte hain.
 - **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions) plus authorized security testing locked to `SECURITY_ALLOWED_TARGETS`.
-- **59 built-in tools** — bash, file tools, ZIP delivery, robust web search/news/images/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents + named profiles, automations/scheduling, built-in static/SPA website hosting (`host_site`, `list_sites`, `delete_site`), **3D Game Studio** (`create_3d_game`, `search_game_assets`, `download_game_asset`, `list_3d_games`, `generate_game_asset`), and 8 scope-locked authorized security tools.
+- **67 built-in tools** — bash, file tools, ZIP delivery, robust web search/news/images/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, async background subagents + named profiles, Render deploy (`deploy_service`, `deploy_site`), automations/scheduling, built-in static/SPA website hosting (`host_site`, `list_sites`, `delete_site`), **3D Game Studio** (`create_3d_game`, `search_game_assets`, `download_game_asset`, `list_3d_games`, `generate_game_asset`), and 8 scope-locked authorized security tools.
 - **Built-in hosting** — Max AI kisi bhi website/app ko bana kar turant publicly host kar sakta hai. Sites `sites/<slug>/` me store hote hain (metadata `data/sites.json`), public URL `https://<host>/sites/<slug>/`, SPA fallback, ZIP download, secret-file blocking, 25MB limit, optional GitHub sync. Dashboard me **Sites** section se Open/Preview/Copy/Delete.
 - **3D Game Studio** — `create_3d_game` ek complete playable Three.js game scaffold karta hai (`runner`, `platformer`, `fps`, `arena`, `maze`, `tower-defense`, `sandbox`) with keyboard + touch controls, HUD/score, restart, win/lose ya endless loop, lighting/shadows, procedural textures aur locally vendored Three.js (offline, no CDN). Real CC0 assets Poly Haven se `search_game_assets` + `download_game_asset` se `sites/<slug>/assets/` me aate hain; `GET /api/game-assets?q=` cached proxy + curated fallback deta hai. Dashboard me **3D Game** section: interactive Three.js hero viewport, template gallery, My 3D Games (Play/Preview/Copy/Delete) aur CC0 asset library. Playbook: `skills/3d-game-design/SKILL.md`.
 - **Full dashboard UI** — sidebar/top nav sections: **Chat, Files, Sites, 3D Game, Web, Automations, Memory, Skills, Subagents, Settings** (mobile par collapsible drawer + bottom nav). Files section me grid cards, search, preview/download/delete aur rich preview modal: images (`<img>`), PDF (`<iframe>`), video/audio with Range, HTML/websites sandboxed iframe, markdown renderer, code/text, ZIP entry list (via `/api/files/<name>/meta`). Chat ke generated file cards bhi same preview modal kholte hain.
 - **Runtime settings** — `GET/PATCH /api/settings` safe non-secret settings `data/settings.json` me persist karta hai (`autoApprove`, `securityAllowedTargets`, `webSearchProvider`, `modelOverride`, `agentName`). Secret API keys kabhi expose ya accept nahi hote; settings request time par config/tools/provider me apply hote hain (restart ki zaroorat nahi).
 - **Memory wiki UI + API** — `GET/POST /api/memory`, `GET/PUT/DELETE /api/memory/<name>` (safe `.md` names, path traversal blocked). Dashboard me pages list, markdown editor, live preview, create/delete.
 - **Skills browser** — `GET /api/skills` (frontmatter name/description), `GET /api/skills/<name>` — cards click karke `SKILL.md` markdown view karo.
-- **Subagent profiles UI + API** — `GET/POST /api/subagents`, `DELETE /api/subagents/<name>` (`data/agents.json`).
+- **Async subagents + auto-deploy** — `spawn_subagents` background jobs start karta hai aur turant queued child ids return karta hai; parent turn block nahi hota. Completion par result automatically parent chat session me `subagent` card ke roop me append hota hai (persisted + SSE `subagent_message` event), aur brief me `deployOnComplete:true` ya profile me deploy enabled ho to `deploy_service` se Render deploy auto-trigger hota hai. Tools: `spawn_subagents`, `message_agent`, `read_subagent`, `steer_subagent`, `stop_subagent`, `list_subagents`, `deploy_service`, `deploy_site`. Jobs `data/subagent-jobs.json` me persist hote hain.
+- **Subagent jobs API + UI** — `GET /api/subagents/jobs`, `GET /api/subagents/jobs/:id`, `POST /api/subagents/jobs`, `POST /api/subagents/jobs/:id/stop`, `POST /api/subagents/jobs/:id/message`, `GET /api/subagents/events` (SSE). Subagents section me active/completed jobs, status badges, progress, result preview, Stop/Message actions aur profiles CRUD (`GET/POST /api/subagents`, `DELETE /api/subagents/<name>`, `data/agents.json`). Chat me subagent completion distinct card ke roop me dikhta hai.
 - **File preview API** — `GET /api/preview/<path>` workspace ke andar safe files inline serve karta hai correct `Content-Type` + `Content-Disposition: inline` ke saath, video/audio ke liye HTTP Range (206) support, aur `.env`/settings/sessions/dotfiles blocked.
 - **File delivery + ZIP** — `create_zip` selected files/folders (ya poora workspace) ko zero-dependency ZIP me `generated/<name>.zip` par save karta hai. Generated files UI me downloadable cards aur Files panel se download/delete ho sakte hain (`GET /api/files`, `GET /api/files/<name>`, `DELETE /api/files/<name>`).
 - **Automations / scheduling** — persistent scheduled prompts (`data/automations.json`), cron 5-field ya `every N minutes`. In-process scheduler (server ke saath, every 30s) due automations ko `agent.run` se chalata hai aur JSONL log `data/automation-runs.log` me likhta hai. Tools + HTTP API + UI Automations panel.
@@ -27,7 +28,7 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 - **Skills** — `./skills/<name>/SKILL.md` playbooks (`list_skills`, `load_skill`); 3 example skills shipped: `pdf-report`, `code-review`, `research-brief`.
 - **Approval guard** — risky bash commands, GitHub writes aur non-GET `http_request` pause hokar user se permission maangte hain. Approval card me **Approve All** button hai jo pending action approve karta hai aur us session ke baaki risky tools ke liye auto-approve ON kar deta hai (UI chip se off kar sakte ho; naya session default OFF). `AUTO_APPROVE=1` globally bypass karta hai (not recommended). Har tool call SSE par `tool_start` / `tool_end` events deta hai.
 - **Workspace sandbox** — har file tool sirf `WORKSPACE_ROOT` ke andar kaam karta hai. `../`, absolute paths aur symlink escapes block hote hain. Network tools localhost/private IPs block karte hain (SSRF guard).
-- **Subagents** — `spawn_subagent` ek ya parallel me up to 4 child agents chala sakta hai, optional restricted tool allowlist ya named reusable profile ke saath. Results me generated file paths bhi aate hain aur child tool events SSE me forward hote hain. Profiles `data/agents.json` me save hote hain (`create_subagent_profile`, `list_subagent_profiles`, `run_subagent_profile`). Child risky tools use nahi kar sakta aur nested subagents nahi bana sakta.
+- **Subagents (sync + async)** — `spawn_subagent` synchronous child answers ke liye (up to 4 parallel, optional tool allowlist/profile) backwards compatible hai. `spawn_subagents` background jobs queued karke parent ko turant reply/continue karne deta hai; `message_agent` follow-up/steer bhejta hai, `read_subagent` status/result deta hai, `steer_subagent` running job me guidance inject karta hai, `stop_subagent` cancel karta hai, `list_subagents` jobs/profiles dikhata hai. Profiles `data/agents.json` me (`create_subagent_profile`, `list_subagent_profiles`, `run_subagent_profile`) with optional `deploy` flag. Child risky tools approval policy follow karte hain (autoApprove OFF par denied) aur nested subagents nahi bana sakte.
 - **Sessions** — `./data/sessions/<id>.json` me persist hote hain, pending approval, todo list aur per-session `autoApprove` flag bhi — server restart ke baad bhi resume hota hai.
 - **Web UI** — dark, responsive, mobile-friendly chat page: session list, tool-call cards, approval buttons, aur live animated progress SSE ke through.
 - **CLI** — one-shot `node cli.js "prompt"` ya interactive mode.
@@ -133,6 +134,14 @@ GROK_MODEL=grok-4
 | `create_subagent_profile` | Named reusable subagent profile `data/agents.json` me save karo | ❌ |
 | `list_subagent_profiles` | Saved subagent profiles list karo | ❌ |
 | `run_subagent_profile` | Saved profile ko task ke saath chalao | ❌ (child me risky tools denied) |
+| `spawn_subagents` | Background me 1–4 subagent jobs start karo (queued ids turant return; completion par parent chat me result) | ❌ (child me nested blocked) |
+| `message_agent` | Child job id ya profile ko follow-up/new brief bhejo (running job steer hota hai) | ❌ |
+| `read_subagent` | Subagent job ka status + latest result padho | ❌ |
+| `steer_subagent` | Running/queued job me guidance inject karo | ❌ |
+| `stop_subagent` | Queued/running subagent job cancel karo | ❌ |
+| `list_subagents` | Jobs (status/results) aur profiles list karo | ❌ |
+| `deploy_service` | Render service deploy trigger karo (`RENDER_API_KEY`/`RENDER_SERVICE_ID`, commitId optional, brief poll + `/health`) | ❌ |
+| `deploy_site` | `host_site` alias — website/SPA/game publish ya update karo | ❌ |
 | `create_automation` | Scheduled prompt banao (cron 5-field ya `every N minutes`) | ❌ |
 | `list_automations` | Saari automations list karo | ❌ |
 | `update_automation` | Automation enable/disable ya edit karo | ❌ |
@@ -182,6 +191,7 @@ docker run --rm -p 3000:3000 --env-file .env -e HOST=0.0.0.0 max-ai
 - `GET /api/skills`, `GET /api/skills/<name>` — skills list + SKILL.md content
 - `GET /api/game-assets?q=&type=&limit=` — Poly Haven CC0 asset search proxy (cached + curated fallback)
 - `GET/POST /api/subagents`, `DELETE /api/subagents/<name>` — subagent profiles
+- `GET /api/subagents/jobs`, `GET /api/subagents/jobs/:id`, `POST /api/subagents/jobs`, `POST /api/subagents/jobs/:id/stop`, `POST /api/subagents/jobs/:id/message`, `GET /api/subagents/events` — async subagent jobs + SSE completion events
 - UI me chat tool results ke neeche downloadable file cards + topbar **Files** panel.
 
 **Automations API**
@@ -192,9 +202,11 @@ docker run --rm -p 3000:3000 --env-file .env -e HOST=0.0.0.0 max-ai
 - `POST /api/automations/:id/run` — run now
 - Store: `data/automations.json`; run log: `data/automation-runs.log`; scheduler server start par ON (30s tick), tests me manually `tick()`.
 
-**Subagent profiles**
-- Stored in `data/agents.json` as `{name, description, systemPrompt, allowedTools}`.
+**Subagent profiles + async jobs**
+- Profiles stored in `data/agents.json` as `{name, description, systemPrompt, allowedTools, deploy}`.
 - `spawn_subagent` me `profile` (ya `tasks[].profile`) pass karo; profile ka `systemPrompt` + `allowedTools` child par apply hote hain.
+- Async jobs stored in `data/subagent-jobs.json` with statuses `queued`, `running`, `completed`, `failed`, `cancelled`. Completion results are appended to the parent session as `role:"subagent"` messages and broadcast over `GET /api/subagents/events`.
+- Auto-deploy: pass `deployOnComplete:true` in a brief or set `deploy:true` / allow `deploy_service` on the profile. Requires `RENDER_API_KEY` in Render environment (default service `srv-dcrirqks728c73cri0og`, owner `tea-dbagddnbtjjs73f2p600`). Missing key returns a clear error; keys are never logged or exposed.
 
 ### Approval guard kaise kaam karta hai
 
@@ -317,7 +329,7 @@ Ask Max AI in chat: **"ek portfolio website banao aur host karo"** — woh compl
 
 ## 🖥️ Deployment
 
-Render/Vercel par manual deploy ho sakta hai. Docker (`Dockerfile`) ya optional `render.yaml` blueprint use kar sakte ho; automatic deploy abhi configure nahi hai. Deploy karne se pehle `.env`/dashboard me keys aur `ACCESS_TOKEN` set karo. Production me auth ke bina app fail-closed rehta hai (jab tak `AUTH_DISABLED=1` explicitly set na ho).
+Render/Vercel par manual deploy ho sakta hai. Docker (`Dockerfile`) ya optional `render.yaml` blueprint use kar sakte ho. Max AI ke paas ab `deploy_service` tool hai: Render API key `RENDER_API_KEY` (Render Environment me set karo) aur `RENDER_SERVICE_ID` (default `srv-dcrirqks728c73cri0og`) ke saath `POST https://api.render.com/v1/services/<id>/deploys` trigger karta hai, briefly deploy status + `/health` verify karta hai, aur key kabhi expose nahi karta. Subagent briefs `deployOnComplete` ke saath ya deploy-enabled profile auto-deploy kar sakte hain. Deploy karne se pehle `.env`/dashboard me keys aur `ACCESS_TOKEN` set karo. Production me auth ke bina app fail-closed rehta hai (jab tak `AUTH_DISABLED=1` explicitly set na ho).
 
 ---
 
@@ -329,7 +341,7 @@ npm test
 node --check server.js
 ```
 
-Tests mock provider use karte hain — koi API key nahi chahiye. 147 tests cover memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS fallback, web search provider fallback/news/images/web_fetch PDF+charset+redirects, prompt, branding, ZIP/file delivery + files API, settings GET/PATCH persistence + secret rejection, memory/skills/subagents APIs, preview content-type/Range/traversal blocking, built-in hosting (create/list/serve/delete, SPA fallback, traversal blocking, slug validation, size limit, host_site tools), automation cron/store/scheduler, subagent profiles, aur full SSE approve/deny approval cycles (single-flight, pending clear).
+Tests mock provider use karte hain — koi API key nahi chahiye. 154 tests cover async subagent jobs (immediate queued return, completion message into parent session, steer/stop/message, persistence, auto-deploy), deploy_service Render request mocking + missing key, deploy_site alias, subagent jobs/SSE API, memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS fallback, web search provider fallback/news/images/web_fetch PDF+charset+redirects, prompt, branding, ZIP/file delivery + files API, settings GET/PATCH persistence + secret rejection, memory/skills/subagents APIs, preview content-type/Range/traversal blocking, built-in hosting (create/list/serve/delete, SPA fallback, traversal blocking, slug validation, size limit, host_site tools), automation cron/store/scheduler, subagent profiles, aur full SSE approve/deny approval cycles (single-flight, pending clear).
 
 ---
 
@@ -341,6 +353,7 @@ cli.js                 # CLI
 src/agent.js           # agent loop, approvals, subagents + profiles + file outputs
 src/automations.js     # cron matcher, automation store, scheduler
 src/subagent-profiles.js # named reusable subagent profiles store
+src/subagent-runtime.js # async subagent job manager (queue, steer/stop, persistence, completion callback, auto-deploy)
 src/prompt.js          # Max AI system prompt
 src/provider.js        # Gemini/Grok OpenAI-compatible client
 src/config.js          # env config
@@ -348,7 +361,7 @@ src/settings.js        # runtime settings store + validation (data/settings.json
 src/hosting.js         # built-in static/SPA hosting store, serving resolver, ZIP, optional GitHub sync
 src/wiki.js            # memory wiki + skills browser helpers
 src/sessions.js        # JSON session store
-src/tools/             # tool registry + implementations (files.js = ZIP delivery, hosting.js = host_site/list_sites/delete_site, game.js = 3D Game Studio, game-templates.js = game scaffolding, automations.js, subagents.js, security.js)
+src/tools/             # tool registry + implementations (files.js = ZIP delivery, hosting.js = host_site/list_sites/delete_site, deploy.js = deploy_service/deploy_site, game.js = 3D Game Studio, game-templates.js = game scaffolding, automations.js, subagents.js, security.js)
 templates/game/        # complete Three.js game runtime template (index.html, styles.css, runtime.js)
 public/vendor/         # vendored Three.js module (offline, no CDN)
 public/game-studio.js  # interactive Three.js Game Studio hero viewport
