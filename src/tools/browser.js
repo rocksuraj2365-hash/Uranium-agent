@@ -262,6 +262,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
 
   let browser;
   let safetyTimer = null;
+  let shotsMade = 0;
   try {
     if (launchImpl) {
       browser = await launchImpl({ width, height });
@@ -309,7 +310,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
       } catch {
         /* ignore */
       }
-    }, 60000);
+    }, 90000);
     if (typeof safetyTimer.unref === 'function') safetyTimer.unref();
     const page = await browser.newPage();
     await page.setViewport({ width, height, deviceScaleFactor: 1 });
@@ -327,9 +328,23 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
       });
     }
 
-    const gotoTimeout = clampInt(args.timeout_ms, 25000, 3000, 45000);
+    if (typeof page.evaluateOnNewDocument === 'function') {
+      // Headless pointer lock can hang or crash the target; games have a drag-look fallback.
+      await page.evaluateOnNewDocument(() => {
+        try {
+          Element.prototype.requestPointerLock = function requestPointerLock() {
+            return Promise.resolve();
+          };
+          if (Document.prototype.exitPointerLock) Document.prototype.exitPointerLock = function exitPointerLock() {};
+        } catch {
+          /* ignore */
+        }
+      });
+    }
+
+    const gotoTimeout = clampInt(args.timeout_ms, 15000, 3000, 30000);
     try {
-      await page.goto(target.url, { waitUntil: 'load', timeout: gotoTimeout });
+      await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: gotoTimeout });
     } catch (err) {
       // Some games keep loading assets; still capture if DOM is available.
       const msg = String(err?.message || err);
@@ -341,6 +356,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
     const ctx = { config, label, width, height, fullPage, shots: [] };
     for (const step of steps) {
       await runStep(page, step, ctx);
+      shotsMade = ctx.shots.length;
     }
     if (!ctx.shots.length) {
       const rel = await captureOne(page, { config, label, index: 1, name: 'final', fullPage });
@@ -356,6 +372,9 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
       steps: steps.length,
       note: `Captured ${ctx.shots.length} screenshot(s) inline in chat.${consoleErrors.length ? ` Console errors: ${consoleErrors.slice(0, 3).join(' | ')}` : ''}`,
     };
+  } catch (err) {
+    if (err && typeof err === 'object') err.partialShots = shotsMade;
+    throw err;
   } finally {
     if (safetyTimer) clearTimeout(safetyTimer);
     if (browser && typeof browser.close === 'function') {
@@ -378,7 +397,8 @@ export async function captureScreenshots(args = {}, opts = {}) {
     return await captureScreenshotsOnce(args, opts);
   } catch (err) {
     const msg = String(err?.message || err);
-    if (!args._retry && /Target closed|Session closed|Target crashed|Page crashed|browser has disconnected/i.test(msg)) {
+    const partial = Number(err?.partialShots || 0);
+    if (!args._retry && partial === 0 && /Target closed|Session closed|Target crashed|Page crashed|browser has disconnected/i.test(msg)) {
       const w = clampInt(args.width, args.play ? 640 : 1280, 320, 2560);
       const h = clampInt(args.height, args.play ? 400 : 800, 240, 1600);
       if (w > 480 || h > 300) {
