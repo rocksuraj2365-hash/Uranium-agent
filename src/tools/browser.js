@@ -110,7 +110,7 @@ export async function resolveBrowserTarget(args = {}, { config, env = config?.en
   throw new Error('Provide url, site (hosted slug), or path (workspace HTML file).');
 }
 
-export function buildDefaultPlaySteps({ width = 640, height = 400, waitMs = 1200 } = {}) {
+export function buildDefaultPlaySteps({ width = 480, height = 300, waitMs = 1000 } = {}) {
   const cx = Math.round(width / 2);
   const cy = Math.round(height / 2);
   return [
@@ -253,8 +253,8 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
   const target = await resolveBrowserTarget(args, { config, env });
   // Game mode defaults to a lighter viewport: software WebGL + 1024 shadow maps
   // fit the Render free instance (512MB) reliably, while websites stay 1280x800.
-  const defaultWidth = args.play ? 640 : 1280;
-  const defaultHeight = args.play ? 400 : 800;
+  const defaultWidth = args.play ? 480 : 1280;
+  const defaultHeight = args.play ? 300 : 800;
   const width = clampInt(args.width, defaultWidth, 320, 2560);
   const height = clampInt(args.height, defaultHeight, 240, 1600);
   const waitMs = clampInt(args.wait_ms, 1200, 0, 15000);
@@ -357,7 +357,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
       });
     }
 
-    const gotoTimeout = clampInt(args.timeout_ms, 15000, 3000, 30000);
+    const gotoTimeout = clampInt(args.timeout_ms, 8000, 2000, 20000);
     try {
       await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: gotoTimeout });
     } catch (err) {
@@ -416,11 +416,11 @@ export async function captureScreenshots(args = {}, opts = {}) {
     const msg = String(err?.message || err);
     const partial = Number(err?.partialShots || 0);
     if (!args._retry && partial === 0 && /Target closed|Session closed|Target crashed|Page crashed|browser has disconnected/i.test(msg)) {
-      const w = clampInt(args.width, args.play ? 640 : 1280, 320, 2560);
-      const h = clampInt(args.height, args.play ? 400 : 800, 240, 1600);
-      if (w > 480 || h > 300) {
+      const w = clampInt(args.width, args.play ? 480 : 1280, 320, 2560);
+      const h = clampInt(args.height, args.play ? 300 : 800, 240, 1600);
+      if (w > 400 || h > 250) {
         return captureScreenshotsOnce(
-          { ...args, width: Math.min(w, 480), height: Math.min(h, 300), _retry: true },
+          { ...args, width: Math.min(w, 400), height: Math.min(h, 250), _retry: true },
           opts
         );
       }
