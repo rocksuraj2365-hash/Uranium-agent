@@ -301,9 +301,6 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
           '--no-sandbox',
           '--disable-setuid-sandbox',
           '--disable-dev-shm-usage',
-          '--single-process',
-          '--no-zygote',
-          '--in-process-gpu',
           '--enable-unsafe-swiftshader',
           '--use-gl=angle',
           '--use-angle=swiftshader',
@@ -413,7 +410,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
  * Retries once with a smaller viewport if Chromium crashes (low-memory hosts).
  * @returns {Promise<{ok:boolean,url:string,title:string,screenshots:string[],consoleErrors:string[],steps:number}>}
  */
-export async function captureScreenshots(args = {}, opts = {}) {
+async function captureScreenshotsWithRetry(args = {}, opts = {}) {
   try {
     return await captureScreenshotsOnce(args, opts);
   } catch (err) {
@@ -431,6 +428,21 @@ export async function captureScreenshots(args = {}, opts = {}) {
     }
     throw err;
   }
+}
+
+let browserQueue = Promise.resolve();
+
+/** Serialize browser runs: two Chromium instances at once would OOM a 512MB host. */
+export function captureScreenshots(args = {}, opts = {}) {
+  const run = browserQueue.then(
+    () => captureScreenshotsWithRetry(args, opts),
+    () => captureScreenshotsWithRetry(args, opts)
+  );
+  browserQueue = run.then(
+    () => sleep(300),
+    () => sleep(300)
+  ).catch(() => {});
+  return run;
 }
 
 export function createBrowserHandlers({ config, launchImpl = null }) {
