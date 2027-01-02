@@ -485,11 +485,25 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
 
       // Public health endpoint (no auth).
       if (method === 'GET' && pathname === '/health') {
+        const providerInfo = config.provider || null;
+        const keyCounts = {};
+        const fallbackProviders = [];
+        if (providerInfo) {
+          keyCounts[providerInfo.provider] = Array.isArray(providerInfo.apiKeys)
+            ? providerInfo.apiKeys.length
+            : 0;
+          for (const fb of providerInfo.fallbacks || []) {
+            keyCounts[fb.provider] = Array.isArray(fb.apiKeys) ? fb.apiKeys.length : 0;
+            fallbackProviders.push(fb.provider);
+          }
+        }
         return sendJson(res, 200, {
           ok: true,
-          provider: config.provider?.provider ?? null,
-          model: config.provider?.model ?? null,
-          providerError: config.provider ? null : config.providerError,
+          provider: providerInfo?.provider ?? null,
+          model: providerInfo?.model ?? null,
+          providerError: providerInfo ? null : config.providerError,
+          keyCounts,
+          fallbackProviders,
           autoApprove: config.autoApprove,
           workspace: config.workspaceRoot,
           uptimeSeconds: Math.round(process.uptime()),
