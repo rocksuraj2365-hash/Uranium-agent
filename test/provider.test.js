@@ -173,3 +173,41 @@ test('parseEnvFile parses quotes, comments and export prefix', () => {
   );
   assert.deepEqual(parsed, { A: '1', B: 'two words', C: 'x # y', D: 'plain' });
 });
+
+test('createProvider rotates through multiple keys on 429 and uses fallback providers', async () => {
+  const cfg = loadConfig({
+    GEMINI_API_KEY: 'key-1',
+    GEMINI_API_KEYS: 'key-2, key-3',
+    GROQ_API_KEY: 'groq-key',
+    MAX_RETRIES: '0',
+  });
+  assert.equal(cfg.provider.apiKeys.length, 3);
+  assert.ok(cfg.provider.fallbacks.some((f) => f.provider === 'groq'));
+  const seenKeys = [];
+  const fakeFetch = async (url, opts) => {
+    seenKeys.push(opts.headers.Authorization);
+    if (url.includes('generativelanguage')) {
+      return new Response('{"error":{"message":"quota"}}', { status: 429 });
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'fallback ok' } }] }), { status: 200 });
+  };
+  const provider = createProvider(cfg, { fetchImpl: fakeFetch });
+  const res = await provider.complete([{ role: 'user', content: 'hi' }]);
+  assert.equal(res.message.content, 'fallback ok');
+  assert.equal(res.provider, 'groq');
+  // All 3 gemini keys were tried before falling back.
+  assert.deepEqual(seenKeys.slice(0, 3), ['Bearer key-1', 'Bearer key-2', 'Bearer key-3']);
+  assert.equal(seenKeys[seenKeys.length - 1], 'Bearer groq-key');
+});
+
+test('resolveProvider supports free fallback providers and model chains', () => {
+  const p = resolveProvider({
+    GEMINI_API_KEY: 'g',
+    GROQ_API_KEY: 'q',
+    OPENROUTER_API_KEY: 'o',
+    CEREBRAS_API_KEY: 'c',
+  });
+  assert.ok(p.models.length >= 2);
+  assert.deepEqual(p.fallbacks.map((f) => f.provider), ['groq', 'openrouter', 'cerebras']);
+  assert.equal(p.fallbacks[0].baseUrl, 'https://api.groq.com/openai/v1');
+});

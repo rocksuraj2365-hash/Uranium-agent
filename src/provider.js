@@ -171,98 +171,134 @@ export function createProvider(config, { fetchImpl = globalThis.fetch } = {}) {
   if (!config.provider) {
     throw new Error(config.providerError || 'Provider not configured');
   }
-  const { provider, apiKey, baseUrl, model } = config.provider;
+  const primary = config.provider;
+  const endpoints = [primary, ...(Array.isArray(primary.fallbacks) ? primary.fallbacks : [])];
+  const { provider, apiKey, baseUrl, model } = primary;
+
+  function endpointChoices() {
+    const out = [];
+    for (const ep of endpoints) {
+      const keys = Array.isArray(ep.apiKeys) && ep.apiKeys.length > 0 ? ep.apiKeys : [ep.apiKey];
+      const models = Array.isArray(ep.models) && ep.models.length > 0 ? ep.models : [ep.model];
+      for (const m of models) {
+        for (const k of keys) out.push({ ep, key: k, model: m });
+      }
+    }
+    return out;
+  }
 
   async function complete(messages, { tools = [], signal, onDelta, stream = config.stream } = {}) {
-    const url = `${baseUrl}/chat/completions`;
-    const activeModel = config.provider?.model || model;
-    const payload = buildPayload({ model: activeModel, messages, tools, stream });
+    const choices = endpointChoices();
+    const distinctAuth = new Set(choices.map((c) => `${c.ep.provider}:${c.key}`)).size;
+    const maxRetries = Number.isFinite(Number(config.maxRetries)) ? Math.max(0, Number(config.maxRetries)) : 2;
     let lastError;
 
-    for (let attempt = 0; attempt <= config.maxRetries; attempt++) {
-      const timeoutSignal = AbortSignal.timeout(config.requestTimeoutMs);
-      const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-      try {
-        const res = await fetchImpl(url, {
-          method: 'POST',
-          headers: buildHeaders(apiKey, stream),
-          body: JSON.stringify(payload),
-          signal: combined,
-        });
-
-        if (!res.ok) {
-          const text = await res.text().catch(() => '');
-          const retryable = RETRYABLE_STATUS.has(res.status);
-          const err = new ProviderError(friendlyHttpError(res.status, text, provider), {
-            status: res.status,
-            retryable,
-            provider,
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      for (let ci = 0; ci < choices.length; ci++) {
+        const { ep, key, model: activeModel } = choices[ci];
+        const url = `${ep.baseUrl}/chat/completions`;
+        const payload = buildPayload({ model: activeModel, messages, tools, stream });
+        const timeoutSignal = AbortSignal.timeout(config.requestTimeoutMs);
+        const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+        try {
+          const res = await fetchImpl(url, {
+            method: 'POST',
+            headers: buildHeaders(key, stream),
+            body: JSON.stringify(payload),
+            signal: combined,
           });
-          if (retryable && attempt < config.maxRetries) {
-            const retryAfter = Number(res.headers?.get?.('retry-after'));
-            const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-              ? Math.min(retryAfter * 1000, 15000)
-              : 500 * 2 ** attempt;
-            await sleep(waitMs, signal);
+
+          if (!res.ok) {
+            const text = await res.text().catch(() => '');
+            const retryable = RETRYABLE_STATUS.has(res.status);
+            const err = new ProviderError(friendlyHttpError(res.status, text, ep.provider), {
+              status: res.status,
+              retryable,
+              provider: ep.provider,
+            });
             lastError = err;
+            // Rate limit / bad key / missing model: try next key, model or fallback provider immediately.
+            if ((res.status === 401 || res.status === 403) && distinctAuth <= 1) throw err;
+            if ([401, 403, 404, 408, 409, 425, 429, 500, 502, 503, 504].includes(res.status)) continue;
+            throw err;
+          }
+
+          if (stream && res.body) {
+            const result = await consumeSseStream(res.body, onDelta);
+            result.provider = ep.provider;
+            result.model = activeModel;
+            return result;
+          }
+
+          const data = await res.json();
+          if (data?.error) {
+            lastError = new ProviderError(
+              `${ep.provider} error — ${data.error.message || JSON.stringify(data.error)}`,
+              { status: res.status, provider: ep.provider, retryable: true }
+            );
             continue;
           }
-          throw err;
-        }
-
-        if (stream && res.body) {
-          return await consumeSseStream(res.body, onDelta);
-        }
-
-        const data = await res.json();
-        if (data?.error) {
-          throw new ProviderError(
-            `${provider} error — ${data.error.message || JSON.stringify(data.error)}`,
-            { status: res.status, provider }
-          );
-        }
-        const message = data?.choices?.[0]?.message;
-        if (!message) {
-          throw new ProviderError(`${provider} returned an empty response (no choices).`, {
-            provider,
-          });
-        }
-        return {
-          message: {
-            role: 'assistant',
-            content: typeof message.content === 'string' ? message.content : '',
-            ...(Array.isArray(message.tool_calls) && message.tool_calls.length > 0
-              ? { tool_calls: message.tool_calls }
-              : {}),
-          },
-          finishReason: data?.choices?.[0]?.finish_reason ?? null,
-          usage: data?.usage,
-        };
-      } catch (err) {
-        if (err instanceof ProviderError) {
-          lastError = err;
-          if (!err.retryable) throw err;
-        } else if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+          const message = data?.choices?.[0]?.message;
+          if (!message) {
+            lastError = new ProviderError(`${ep.provider} returned an empty response (no choices).`, {
+              provider: ep.provider,
+              retryable: true,
+            });
+            continue;
+          }
+          return {
+            message: {
+              role: 'assistant',
+              content: typeof message.content === 'string' ? message.content : '',
+              ...(Array.isArray(message.tool_calls) && message.tool_calls.length > 0
+                ? { tool_calls: message.tool_calls }
+                : {}),
+            },
+            finishReason: data?.choices?.[0]?.finish_reason ?? null,
+            usage: data?.usage,
+            provider: ep.provider,
+            model: activeModel,
+          };
+        } catch (err) {
           if (signal?.aborted) throw new Error('Request cancelled.');
-          lastError = new ProviderError(
-            `${provider} request timed out after ${config.requestTimeoutMs}ms.`,
-            { provider, retryable: true }
-          );
-        } else {
-          lastError = new ProviderError(`${provider} network error: ${err?.message || err}`, {
-            provider,
+          if (err instanceof ProviderError) {
+            lastError = err;
+            if ((err.status === 401 || err.status === 403) && distinctAuth <= 1) throw err;
+            if (!err.retryable && choices.length === 1) throw err;
+            continue;
+          }
+          if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+            lastError = new ProviderError(
+              `${ep.provider} request timed out after ${config.requestTimeoutMs}ms.`,
+              { provider: ep.provider, retryable: true }
+            );
+            continue;
+          }
+          lastError = new ProviderError(`${ep.provider} network error: ${err?.message || err}`, {
+            provider: ep.provider,
             retryable: true,
           });
-        }
-        if (attempt < config.maxRetries) {
-          await sleep(500 * 2 ** attempt, signal);
           continue;
         }
-        throw lastError;
       }
+      // All keys/models/providers tried. Retry the whole chain with backoff if the error is retryable.
+      if (lastError && lastError.retryable && attempt < maxRetries) {
+        const waitMs = Math.min(600 * 2 ** attempt, 5000);
+        await sleep(waitMs, signal);
+        continue;
+      }
+      break;
     }
     throw lastError || new ProviderError(`${provider} request failed.`, { provider });
   }
 
-  return { provider, model, baseUrl, complete };
+  return {
+    provider,
+    model,
+    baseUrl,
+    complete,
+    keyCount: Array.isArray(primary.apiKeys) ? primary.apiKeys.length : 1,
+    fallbackProviders: endpoints.slice(1).map((ep) => ep.provider),
+    models: Array.isArray(primary.models) ? primary.models : [model],
+  };
 }

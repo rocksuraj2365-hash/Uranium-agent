@@ -3,12 +3,69 @@ import path from 'node:path';
 export const DEFAULT_BASE_URLS = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
   grok: 'https://api.x.ai/v1',
+  groq: 'https://api.groq.com/openai/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+  cerebras: 'https://api.cerebras.ai/v1',
 };
 
 export const DEFAULT_MODELS = {
   gemini: 'gemini-3.5-flash-lite',
   grok: 'grok-4',
+  groq: 'llama-3.3-70b-versatile',
+  openrouter: 'meta-llama/llama-3.3-70b-instruct:free',
+  cerebras: 'llama-3.3-70b',
 };
+
+export const DEFAULT_MODEL_CHAINS = {
+  gemini: ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash-lite'],
+  grok: ['grok-4', 'grok-3-mini', 'grok-3'],
+  groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  openrouter: ['meta-llama/llama-3.3-70b-instruct:free', 'google/gemma-2-9b-it:free', 'mistralai/mistral-7b-instruct:free'],
+  cerebras: ['llama-3.3-70b', 'llama-3.1-8b'],
+};
+
+const PROVIDER_ENV_KEYS = {
+  gemini: ['GEMINI_API_KEY', 'GEMINI_API_KEYS'],
+  grok: ['GROK_API_KEY', 'GROK_API_KEYS'],
+  groq: ['GROQ_API_KEY', 'GROQ_API_KEYS'],
+  openrouter: ['OPENROUTER_API_KEY', 'OPENROUTER_API_KEYS'],
+  cerebras: ['CEREBRAS_API_KEY', 'CEREBRAS_API_KEYS'],
+};
+
+const PROVIDER_BASE_ENV = {
+  gemini: 'GEMINI_BASE_URL',
+  grok: 'GROK_BASE_URL',
+  groq: 'GROQ_BASE_URL',
+  openrouter: 'OPENROUTER_BASE_URL',
+  cerebras: 'CEREBRAS_BASE_URL',
+};
+
+const PROVIDER_MODEL_ENV = {
+  gemini: 'GEMINI_MODEL',
+  grok: 'GROK_MODEL',
+  groq: 'GROQ_MODEL',
+  openrouter: 'OPENROUTER_MODEL',
+  cerebras: 'CEREBRAS_MODEL',
+};
+
+const PROVIDER_FALLBACK_ENV = {
+  gemini: 'GEMINI_FALLBACK_MODELS',
+  grok: 'GROK_FALLBACK_MODELS',
+  groq: 'GROQ_FALLBACK_MODELS',
+  openrouter: 'OPENROUTER_FALLBACK_MODELS',
+  cerebras: 'CEREBRAS_FALLBACK_MODELS',
+};
+
+function splitList(value) {
+  return String(value || '')
+    .split(/[,\n;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+function unique(list) {
+  return [...new Set(list.filter(Boolean))];
+}
 
 function num(value, fallback) {
   const n = Number(value);
@@ -20,14 +77,32 @@ function bool(value, fallback = false) {
   return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
 }
 
+function providerKeys(env, name) {
+  const [single, multi] = PROVIDER_ENV_KEYS[name];
+  return unique([...splitList(env[single]), ...splitList(env[multi])]);
+}
+
+function buildProviderEndpoint(env, name) {
+  const keys = providerKeys(env, name);
+  if (keys.length === 0) return null;
+  const baseUrl = String(env[PROVIDER_BASE_ENV[name]] || DEFAULT_BASE_URLS[name]).replace(/\/+$/, '');
+  const configuredModel = String(env[PROVIDER_MODEL_ENV[name]] || '').trim();
+  const primaryModel = configuredModel || DEFAULT_MODELS[name];
+  const extraModels = splitList(env[PROVIDER_FALLBACK_ENV[name]]);
+  const models = unique([primaryModel, ...extraModels, ...(DEFAULT_MODEL_CHAINS[name] || [])]);
+  return { provider: name, apiKey: keys[0], apiKeys: keys, baseUrl, model: primaryModel, models };
+}
+
 /**
  * Decide which provider to use.
  * Explicit AI_PROVIDER wins; otherwise auto-pick gemini if its key exists, then grok.
+ * Supports multiple keys per provider (GEMINI_API_KEYS etc.) and free fallback providers
+ * (GROQ_API_KEY, OPENROUTER_API_KEY, CEREBRAS_API_KEY, GROK_API_KEY) for rate-limit resilience.
  */
 export function resolveProvider(env = {}) {
   const explicit = String(env.AI_PROVIDER || '').trim().toLowerCase();
-  const hasGemini = Boolean(env.GEMINI_API_KEY && String(env.GEMINI_API_KEY).trim());
-  const hasGrok = Boolean(env.GROK_API_KEY && String(env.GROK_API_KEY).trim());
+  const hasGemini = providerKeys(env, 'gemini').length > 0;
+  const hasGrok = providerKeys(env, 'grok').length > 0;
 
   let provider;
   if (explicit === 'gemini' || explicit === 'grok') {
@@ -44,24 +119,20 @@ export function resolveProvider(env = {}) {
     );
   }
 
-  const apiKey = provider === 'gemini' ? env.GEMINI_API_KEY : env.GROK_API_KEY;
-  if (!apiKey || !String(apiKey).trim()) {
+  const primary = buildProviderEndpoint(env, provider);
+  if (!primary) {
     const name = provider === 'gemini' ? 'GEMINI_API_KEY' : 'GROK_API_KEY';
     throw new Error(`AI_PROVIDER=${provider} but ${name} is missing. Add it to .env.`);
   }
 
-  const baseUrl = (
-    provider === 'gemini'
-      ? env.GEMINI_BASE_URL || DEFAULT_BASE_URLS.gemini
-      : env.GROK_BASE_URL || DEFAULT_BASE_URLS.grok
-  ).replace(/\/+$/, '');
-
-  const model =
-    provider === 'gemini'
-      ? env.GEMINI_MODEL || DEFAULT_MODELS.gemini
-      : env.GROK_MODEL || DEFAULT_MODELS.grok;
-
-  return { provider, apiKey: String(apiKey).trim(), baseUrl, model };
+  const order = ['grok', 'groq', 'openrouter', 'cerebras', 'gemini'];
+  const fallbacks = [];
+  for (const name of order) {
+    if (name === provider) continue;
+    const ep = buildProviderEndpoint(env, name);
+    if (ep) fallbacks.push(ep);
+  }
+  return { ...primary, fallbacks };
 }
 
 export function loadConfig(env = process.env) {
