@@ -25,7 +25,7 @@ export const BROWSER_TOOL_DEFINITIONS = [
       wait_ms: { type: 'integer', description: 'Extra wait after page load before the first screenshot in ms (default 1200).' },
       full_page: { type: 'boolean', description: 'Capture the full scrollable page height (default false).' },
       count: { type: 'integer', description: 'How many screenshots to take when no custom steps are given (default 1, max 6).' },
-      format: { type: 'string', description: 'Screenshot format: png (default for pages) or jpeg (default for play mode, faster).' },
+      format: { type: 'string', description: 'Screenshot format: jpeg (default, faster) or png.' },
       play: { type: 'boolean', description: 'Gameplay mode: wait for load, click the canvas, hold WASD + jump, and capture 3 screenshots (start, action, gameplay).' },
       steps: {
         type: 'array',
@@ -110,7 +110,7 @@ export async function resolveBrowserTarget(args = {}, { config, env = config?.en
   throw new Error('Provide url, site (hosted slug), or path (workspace HTML file).');
 }
 
-export function buildDefaultPlaySteps({ width = 480, height = 300, waitMs = 1000 } = {}) {
+export function buildDefaultPlaySteps({ width = 400, height = 250, waitMs = 800 } = {}) {
   const cx = Math.round(width / 2);
   const cy = Math.round(height / 2);
   return [
@@ -253,8 +253,8 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
   const target = await resolveBrowserTarget(args, { config, env });
   // Game mode defaults to a lighter viewport: software WebGL + 1024 shadow maps
   // fit the Render free instance (512MB) reliably, while websites stay 1280x800.
-  const defaultWidth = args.play ? 480 : 1280;
-  const defaultHeight = args.play ? 300 : 800;
+  const defaultWidth = args.play ? 400 : 1280;
+  const defaultHeight = args.play ? 250 : 800;
   const width = clampInt(args.width, defaultWidth, 320, 2560);
   const height = clampInt(args.height, defaultHeight, 240, 1600);
   const waitMs = clampInt(args.wait_ms, 1200, 0, 15000);
@@ -334,13 +334,30 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
     if (typeof page.on === 'function') {
       page.on('console', (msg) => {
         try {
-          if (msg.type() === 'error' && consoleErrors.length < 12) consoleErrors.push(String(msg.text()).slice(0, 300));
+          if (msg.type() !== 'error' || consoleErrors.length >= 12) return;
+          const text = String(msg.text()).slice(0, 300);
+          const locUrl = String(msg.location?.()?.url || '');
+          // Ignore favicon noise and generic resource errors (captured with URLs below).
+          if (/favicon/i.test(locUrl) || /favicon/i.test(text)) return;
+          if (/^Failed to load resource:/i.test(text)) return;
+          consoleErrors.push(text);
         } catch {
           /* ignore */
         }
       });
       page.on('pageerror', (err) => {
         if (consoleErrors.length < 12) consoleErrors.push(String(err?.message || err).slice(0, 300));
+      });
+      page.on('response', (res) => {
+        try {
+          const status = res.status();
+          const url = String(res.url());
+          if (status >= 400 && !/favicon\.ico/i.test(url) && consoleErrors.length < 12) {
+            consoleErrors.push(`HTTP ${status} ${url.slice(0, 220)}`);
+          }
+        } catch {
+          /* ignore */
+        }
       });
     }
 
@@ -358,7 +375,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
       });
     }
 
-    const gotoTimeout = clampInt(args.timeout_ms, 8000, 2000, 20000);
+    const gotoTimeout = clampInt(args.timeout_ms, 5000, 2000, 15000);
     try {
       await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: gotoTimeout });
     } catch (err) {
@@ -370,7 +387,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
     const title = typeof page.title === 'function' ? await page.title().catch(() => '') : '';
 
     const rawFormat = String(args.format || '').toLowerCase();
-    const format = rawFormat === 'jpg' || rawFormat === 'jpeg' ? 'jpeg' : rawFormat === 'png' ? 'png' : args.play ? 'jpeg' : 'png';
+    const format = rawFormat === 'jpg' || rawFormat === 'jpeg' ? 'jpeg' : rawFormat === 'png' ? 'png' : 'jpeg';
     const ctx = { config, label, width, height, fullPage, format, shots: [] };
     for (const step of steps) {
       await runStep(page, step, ctx);
@@ -417,11 +434,12 @@ async function captureScreenshotsWithRetry(args = {}, opts = {}) {
     const msg = String(err?.message || err);
     const partial = Number(err?.partialShots || 0);
     if (!args._retry && partial === 0 && /Target closed|Session closed|Target crashed|Page crashed|browser has disconnected/i.test(msg)) {
-      const w = clampInt(args.width, args.play ? 480 : 1280, 320, 2560);
-      const h = clampInt(args.height, args.play ? 300 : 800, 240, 1600);
-      if (w > 400 || h > 250) {
+      const w = clampInt(args.width, args.play ? 400 : 1280, 320, 2560);
+      const h = clampInt(args.height, args.play ? 250 : 800, 240, 1600);
+      if (w > 360 || h > 225) {
+        await sleep(1200);
         return captureScreenshotsOnce(
-          { ...args, width: Math.min(w, 400), height: Math.min(h, 250), _retry: true },
+          { ...args, width: Math.min(w, 360), height: Math.min(h, 225), _retry: true },
           opts
         );
       }
