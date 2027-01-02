@@ -25,6 +25,7 @@ export const BROWSER_TOOL_DEFINITIONS = [
       wait_ms: { type: 'integer', description: 'Extra wait after page load before the first screenshot in ms (default 1200).' },
       full_page: { type: 'boolean', description: 'Capture the full scrollable page height (default false).' },
       count: { type: 'integer', description: 'How many screenshots to take when no custom steps are given (default 1, max 6).' },
+      format: { type: 'string', description: 'Screenshot format: png (default for pages) or jpeg (default for play mode, faster).' },
       play: { type: 'boolean', description: 'Gameplay mode: wait for load, click the canvas, hold WASD + jump, and capture 3 screenshots (start, action, gameplay).' },
       steps: {
         type: 'array',
@@ -109,21 +110,16 @@ export async function resolveBrowserTarget(args = {}, { config, env = config?.en
   throw new Error('Provide url, site (hosted slug), or path (workspace HTML file).');
 }
 
-export function buildDefaultPlaySteps({ width = 1280, height = 800, waitMs = 1200 } = {}) {
+export function buildDefaultPlaySteps({ width = 640, height = 400, waitMs = 1200 } = {}) {
   const cx = Math.round(width / 2);
   const cy = Math.round(height / 2);
   return [
     { type: 'wait', ms: waitMs },
     { type: 'screenshot', name: 'start' },
-    { type: 'click', x: cx, y: cy },
-    { type: 'key', key: 'KeyW', duration_ms: 650 },
+    { type: 'click', selector: '#playBtn', x: cx, y: Math.round(height * 0.56) },
+    { type: 'key', key: 'KeyW', duration_ms: 550 },
     { type: 'key', key: 'Space', duration_ms: 120 },
-    { type: 'wait', ms: 650 },
-    { type: 'screenshot', name: 'action' },
-    { type: 'click', x: cx, y: cy },
-    { type: 'key', key: 'KeyD', duration_ms: 650 },
-    { type: 'key', key: 'Space', duration_ms: 120 },
-    { type: 'wait', ms: 850 },
+    { type: 'wait', ms: 550 },
     { type: 'screenshot', name: 'gameplay' },
   ];
 }
@@ -168,12 +164,26 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
 }
 
-async function captureOne(page, { config, label, index, name, fullPage }) {
+async function captureOne(page, { config, label, index, name, fullPage, format = 'png' }) {
   fs.mkdirSync(config.generatedDir, { recursive: true });
+  const jpeg = String(format).toLowerCase() === 'jpeg' || String(format).toLowerCase() === 'jpg';
+  const ext = jpeg ? 'jpg' : 'png';
   const suffix = name ? `-${safeFilePart(name, 'shot')}` : '';
-  const base = `screenshot-${safeFilePart(label)}-${Date.now()}-${index}${suffix}.png`;
+  const base = `screenshot-${safeFilePart(label)}-${Date.now()}-${index}${suffix}.${ext}`;
   const outPath = path.join(config.generatedDir, base);
-  await page.screenshot({ path: outPath, type: 'png', fullPage: Boolean(fullPage) });
+  const opts = {
+    path: outPath,
+    fullPage: Boolean(fullPage),
+    captureBeyondViewport: Boolean(fullPage),
+    optimizeForSpeed: true,
+  };
+  if (jpeg) {
+    opts.type = 'jpeg';
+    opts.quality = 82;
+  } else {
+    opts.type = 'png';
+  }
+  await page.screenshot(opts);
   const rel = path.relative(config.workspaceRoot, outPath).split(path.sep).join('/');
   return rel;
 }
@@ -189,15 +199,20 @@ async function runStep(page, step, ctx) {
       index: ctx.shots.length + 1,
       name: step.name,
       fullPage: step.full_page ?? ctx.fullPage,
+      format: step.format || ctx.format,
     });
     ctx.shots.push(rel);
   } else if (type === 'click') {
+    const fallbackX = Number.isFinite(Number(step.x)) ? Number(step.x) : Math.round(ctx.width / 2);
+    const fallbackY = Number.isFinite(Number(step.y)) ? Number(step.y) : Math.round(ctx.height / 2);
     if (step.selector) {
-      await page.click(step.selector, { timeout: clampInt(step.timeout_ms, 4000, 500, 15000) });
+      try {
+        await page.click(step.selector, { timeout: clampInt(step.timeout_ms, 1500, 300, 8000) });
+      } catch {
+        await page.mouse.click(fallbackX, fallbackY);
+      }
     } else {
-      const x = Number.isFinite(Number(step.x)) ? Number(step.x) : Math.round(ctx.width / 2);
-      const y = Number.isFinite(Number(step.y)) ? Number(step.y) : Math.round(ctx.height / 2);
-      await page.mouse.click(x, y);
+      await page.mouse.click(fallbackX, fallbackY);
     }
   } else if (type === 'key') {
     const key = normalizeKey(step.key);
@@ -353,13 +368,15 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
     await sleep(250);
     const title = typeof page.title === 'function' ? await page.title().catch(() => '') : '';
 
-    const ctx = { config, label, width, height, fullPage, shots: [] };
+    const rawFormat = String(args.format || '').toLowerCase();
+    const format = rawFormat === 'jpg' || rawFormat === 'jpeg' ? 'jpeg' : rawFormat === 'png' ? 'png' : args.play ? 'jpeg' : 'png';
+    const ctx = { config, label, width, height, fullPage, format, shots: [] };
     for (const step of steps) {
       await runStep(page, step, ctx);
       shotsMade = ctx.shots.length;
     }
     if (!ctx.shots.length) {
-      const rel = await captureOne(page, { config, label, index: 1, name: 'final', fullPage });
+      const rel = await captureOne(page, { config, label, index: 1, name: 'final', fullPage, format: ctx.format });
       ctx.shots.push(rel);
     }
     const safeTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);

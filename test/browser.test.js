@@ -54,12 +54,12 @@ test('resolveBrowserTarget only allows localhost for hosted /sites/ pages', asyn
   assert.equal(ok.kind, 'hosted-site');
 });
 
-test('default play steps capture start, action and gameplay screenshots', () => {
+test('default play steps capture start and gameplay screenshots and click Play', () => {
   const steps = buildDefaultPlaySteps({ width: 1000, height: 600 });
   const shots = steps.filter((s) => s.type === 'screenshot').map((s) => s.name);
-  assert.deepEqual(shots, ['start', 'action', 'gameplay']);
+  assert.deepEqual(shots, ['start', 'gameplay']);
   assert.ok(steps.some((s) => s.type === 'key' && s.key === 'KeyW'));
-  assert.ok(steps.some((s) => s.type === 'click' && s.x === 500 && s.y === 300));
+  assert.ok(steps.some((s) => s.type === 'click' && s.selector === '#playBtn' && s.y === 336));
 });
 
 test('captureScreenshots saves PNGs and returns generated paths with mock browser', async () => {
@@ -101,15 +101,16 @@ test('captureScreenshots saves PNGs and returns generated paths with mock browse
   );
   assert.equal(result.ok, true);
   assert.equal(result.title, 'Demo Game');
-  assert.equal(result.screenshots.length, 3);
+  assert.equal(result.screenshots.length, 2);
   for (const rel of result.screenshots) {
     assert.match(rel, /^generated\/screenshot-demo-/);
+    assert.match(rel, /\.jpg$/);
     assert.ok(fs.existsSync(path.join(config.workspaceRoot, rel)));
   }
   assert.equal(closed, true);
   assert.ok(calls.some((c) => c[0] === 'goto' && c[1] === 'http://127.0.0.1:3456/sites/demo/'));
   assert.ok(calls.some((c) => c[0] === 'down' && c[1] === 'KeyW'));
-  assert.ok(calls.some((c) => c[0] === 'mouse-click'));
+  assert.ok(calls.some((c) => c[0] === 'click' && c[1] === '#playBtn'));
 });
 
 test('captureScreenshots reports missing chromium clearly', async () => {
