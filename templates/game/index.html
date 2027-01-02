@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#0b0f14" />
+    <title>__GAME_TITLE__</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <canvas id="game" aria-label="__GAME_TITLE__ game canvas"></canvas>
+
+    <div id="hud" class="hud hidden">
+      <div class="hud-card">
+        <div id="hudScore" class="hud-score">0</div>
+        <div id="hudSub" class="hud-sub">Score</div>
+      </div>
+      <div class="hud-right">
+        <div id="hudExtra" class="hud-extra"></div>
+        <button id="hudRestart" class="hud-btn" type="button" title="Restart (R)">↻ Restart</button>
+      </div>
+    </div>
+
+    <div id="crosshair" class="crosshair hidden"></div>
+
+    <div id="overlay" class="overlay">
+      <div class="overlay-card">
+        <div id="overlayBadge" class="badge">__GAME_GENRE__</div>
+        <h1 id="overlayTitle">__GAME_TITLE__</h1>
+        <p id="overlayText" class="overlay-text"></p>
+        <button id="playBtn" class="play-btn" type="button">▶ Play</button>
+        <p id="controlsHint" class="controls-hint"></p>
+      </div>
+    </div>
+
+    <div id="touch" class="touch hidden">
+      <div id="joy" class="joy" aria-label="Movement joystick">
+        <div id="joyKnob" class="joy-knob"></div>
+      </div>
+      <div class="touch-buttons">
+        <button id="btnAction" class="touch-btn action" type="button">✦</button>
+        <button id="btnJump" class="touch-btn jump" type="button">⤒</button>
+      </div>
+    </div>
+
+    <script type="module" src="./game.js"></script>
+  </body>
+</html>

@@ -30,6 +30,7 @@ import {
 } from './src/wiki.js';
 import { SubagentProfileStore } from './src/subagent-profiles.js';
 import { HostingStore, HostingError, resolvePublicBase } from './src/hosting.js';
+import { searchGameAssets } from './src/tools/game.js';
 import { AutomationStore, createScheduler, runAutomationNow, formatAutomation } from './src/automations.js';
 import {
   GoogleOAuthError,
@@ -640,6 +641,13 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
         if (method === 'GET' && pathname === '/api/sites') {
           return sendJson(res, 200, { sites: hosting.listSites().map(siteWithUrl) });
         }
+        if (method === 'GET' && pathname === '/api/game-assets') {
+          const q = url.searchParams.get('q') || '';
+          const type = url.searchParams.get('type') || 'both';
+          const limit = Number(url.searchParams.get('limit') || 24);
+          const result = await searchGameAssets({ query: q, type, limit, fetchImpl });
+          return sendJson(res, 200, result);
+        }
         if (method === 'POST' && pathname === '/api/sites') {
           const body = await readJsonBody(req, MAX_SITE_BODY_BYTES);
           const existed = body.slug ? hosting.hasSite(String(body.slug).trim()) : false;
@@ -649,6 +657,9 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
             files: body.files,
             directory: body.directory,
             entry: body.entry,
+            kind: body.kind,
+            genre: body.genre,
+            theme: body.theme,
           });
           const withUrl = siteWithUrl(site);
           return sendJson(res, existed ? 200 : 201, {
@@ -687,6 +698,9 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
               files: body.files,
               directory: body.directory,
               entry: body.entry,
+              kind: body.kind || existing?.kind,
+              genre: body.genre || existing?.genre,
+              theme: body.theme || existing?.theme,
             });
           } else {
             site = hosting.touchSite(slug);

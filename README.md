@@ -12,9 +12,10 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 
 - **Do providers, ek interface** — Gemini (`generativelanguage.googleapis.com/v1beta/openai`) aur xAI Grok (`api.x.ai/v1`), dono OpenAI-compatible chat completions + tool calling use karte hain.
 - **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions) plus authorized security testing locked to `SECURITY_ALLOWED_TARGETS`.
-- **54 built-in tools** — bash, file tools, ZIP delivery, robust web search/news/images/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents + named profiles, automations/scheduling, built-in static/SPA website hosting (`host_site`, `list_sites`, `delete_site`), and 8 scope-locked authorized security tools.
+- **59 built-in tools** — bash, file tools, ZIP delivery, robust web search/news/images/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, subagents + named profiles, automations/scheduling, built-in static/SPA website hosting (`host_site`, `list_sites`, `delete_site`), **3D Game Studio** (`create_3d_game`, `search_game_assets`, `download_game_asset`, `list_3d_games`, `generate_game_asset`), and 8 scope-locked authorized security tools.
 - **Built-in hosting** — Max AI kisi bhi website/app ko bana kar turant publicly host kar sakta hai. Sites `sites/<slug>/` me store hote hain (metadata `data/sites.json`), public URL `https://<host>/sites/<slug>/`, SPA fallback, ZIP download, secret-file blocking, 25MB limit, optional GitHub sync. Dashboard me **Sites** section se Open/Preview/Copy/Delete.
-- **Full dashboard UI** — sidebar/top nav sections: **Chat, Files, Sites, Web, Automations, Memory, Skills, Subagents, Settings** (mobile par collapsible drawer + bottom nav). Files section me grid cards, search, preview/download/delete aur rich preview modal: images (`<img>`), PDF (`<iframe>`), video/audio with Range, HTML/websites sandboxed iframe, markdown renderer, code/text, ZIP entry list (via `/api/files/<name>/meta`). Chat ke generated file cards bhi same preview modal kholte hain.
+- **3D Game Studio** — `create_3d_game` ek complete playable Three.js game scaffold karta hai (`runner`, `platformer`, `fps`, `arena`, `maze`, `tower-defense`, `sandbox`) with keyboard + touch controls, HUD/score, restart, win/lose ya endless loop, lighting/shadows, procedural textures aur locally vendored Three.js (offline, no CDN). Real CC0 assets Poly Haven se `search_game_assets` + `download_game_asset` se `sites/<slug>/assets/` me aate hain; `GET /api/game-assets?q=` cached proxy + curated fallback deta hai. Dashboard me **3D Game** section: interactive Three.js hero viewport, template gallery, My 3D Games (Play/Preview/Copy/Delete) aur CC0 asset library. Playbook: `skills/3d-game-design/SKILL.md`.
+- **Full dashboard UI** — sidebar/top nav sections: **Chat, Files, Sites, 3D Game, Web, Automations, Memory, Skills, Subagents, Settings** (mobile par collapsible drawer + bottom nav). Files section me grid cards, search, preview/download/delete aur rich preview modal: images (`<img>`), PDF (`<iframe>`), video/audio with Range, HTML/websites sandboxed iframe, markdown renderer, code/text, ZIP entry list (via `/api/files/<name>/meta`). Chat ke generated file cards bhi same preview modal kholte hain.
 - **Runtime settings** — `GET/PATCH /api/settings` safe non-secret settings `data/settings.json` me persist karta hai (`autoApprove`, `securityAllowedTargets`, `webSearchProvider`, `modelOverride`, `agentName`). Secret API keys kabhi expose ya accept nahi hote; settings request time par config/tools/provider me apply hote hain (restart ki zaroorat nahi).
 - **Memory wiki UI + API** — `GET/POST /api/memory`, `GET/PUT/DELETE /api/memory/<name>` (safe `.md` names, path traversal blocked). Dashboard me pages list, markdown editor, live preview, create/delete.
 - **Skills browser** — `GET /api/skills` (frontmatter name/description), `GET /api/skills/<name>` — cards click karke `SKILL.md` markdown view karo.
@@ -117,6 +118,11 @@ GROK_MODEL=grok-4
 | `create_document` | Valid PDF / DOCX / XLSX / MD file `generated/` me banao | ❌ |
 | `read_pdf` | Workspace PDF se text extract karo | ❌ |
 | `extract_text` | PDF ya text/markdown/JSON file se text nikalo | ❌ |
+| `create_3d_game` | Complete playable Three.js game `sites/<slug>/` me scaffold + publish karo, live URL return | ❌ |
+| `search_game_assets` | Poly Haven CC0 models/textures search (timeout + curated fallback) | ❌ |
+| `download_game_asset` | CC0 asset ko game site ke `assets/` me safely download karo (public HTTPS only, 20MB limit) | ❌ |
+| `list_3d_games` | Hosted 3D games (`kind: game`) list karo | ❌ |
+| `generate_game_asset` | Gemini image se game texture/sprite banao aur site assets me save karo | ❌ |
 | `list_skills` | `./skills` ke available skills list karo | ❌ |
 | `load_skill` | Skill ka poora `SKILL.md` load karo | ❌ |
 | `github_list_repos` | `GITHUB_TOKEN` ke accessible repos list karo | ❌ |
@@ -174,6 +180,7 @@ docker run --rm -p 3000:3000 --env-file .env -e HOST=0.0.0.0 max-ai
 - `GET/PATCH /api/settings` — non-secret runtime settings persisted in `data/settings.json`
 - `GET/POST /api/memory`, `GET/PUT/DELETE /api/memory/<name>` — memory wiki pages
 - `GET /api/skills`, `GET /api/skills/<name>` — skills list + SKILL.md content
+- `GET /api/game-assets?q=&type=&limit=` — Poly Haven CC0 asset search proxy (cached + curated fallback)
 - `GET/POST /api/subagents`, `DELETE /api/subagents/<name>` — subagent profiles
 - UI me chat tool results ke neeche downloadable file cards + topbar **Files** panel.
 
@@ -236,6 +243,7 @@ Shipped examples:
 - `skills/pdf-report/SKILL.md` — research/notes se clean PDF report
 - `skills/code-review/SKILL.md` — structured code review (bugs, security, tests)
 - `skills/research-brief/SKILL.md` — source-backed research brief
+- `skills/3d-game-design/SKILL.md` — complete Three.js 3D game design + publishing playbook
 
 Naya skill add karna: `skills/my-skill/SKILL.md` banao (heading + short description + steps). `SKILLS_DIR` se folder override kar sakte ho.
 
@@ -321,7 +329,7 @@ npm test
 node --check server.js
 ```
 
-Tests mock provider use karte hain — koi API key nahi chahiye. 139 tests cover memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS fallback, web search provider fallback/news/images/web_fetch PDF+charset+redirects, prompt, branding, ZIP/file delivery + files API, settings GET/PATCH persistence + secret rejection, memory/skills/subagents APIs, preview content-type/Range/traversal blocking, built-in hosting (create/list/serve/delete, SPA fallback, traversal blocking, slug validation, size limit, host_site tools), automation cron/store/scheduler, subagent profiles, aur full SSE approve/deny approval cycles (single-flight, pending clear).
+Tests mock provider use karte hain — koi API key nahi chahiye. 147 tests cover memory wiki, todo, skills, GitHub mocked fetch, http_request SSRF guard, document generation, image/TTS fallback, web search provider fallback/news/images/web_fetch PDF+charset+redirects, prompt, branding, ZIP/file delivery + files API, settings GET/PATCH persistence + secret rejection, memory/skills/subagents APIs, preview content-type/Range/traversal blocking, built-in hosting (create/list/serve/delete, SPA fallback, traversal blocking, slug validation, size limit, host_site tools), automation cron/store/scheduler, subagent profiles, aur full SSE approve/deny approval cycles (single-flight, pending clear).
 
 ---
 
@@ -340,7 +348,10 @@ src/settings.js        # runtime settings store + validation (data/settings.json
 src/hosting.js         # built-in static/SPA hosting store, serving resolver, ZIP, optional GitHub sync
 src/wiki.js            # memory wiki + skills browser helpers
 src/sessions.js        # JSON session store
-src/tools/             # tool registry + implementations (files.js = ZIP delivery, hosting.js = host_site/list_sites/delete_site, automations.js, subagents.js, security.js)
+src/tools/             # tool registry + implementations (files.js = ZIP delivery, hosting.js = host_site/list_sites/delete_site, game.js = 3D Game Studio, game-templates.js = game scaffolding, automations.js, subagents.js, security.js)
+templates/game/        # complete Three.js game runtime template (index.html, styles.css, runtime.js)
+public/vendor/         # vendored Three.js module (offline, no CDN)
+public/game-studio.js  # interactive Three.js Game Studio hero viewport
 Dockerfile             # Debian bookworm + Node 20 + pentest CLIs
 skills/                # example SKILL.md playbooks
 public/                # chat UI + login page

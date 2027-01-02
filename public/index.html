@@ -29,6 +29,7 @@
           <button class="nav-item active" type="button" data-section="chat"><span class="nav-ico">💬</span><span>Chat</span></button>
           <button class="nav-item" type="button" data-section="files"><span class="nav-ico">📁</span><span>Files</span></button>
           <button class="nav-item" type="button" data-section="sites"><span class="nav-ico">🚀</span><span>Sites</span></button>
+          <button class="nav-item" type="button" data-section="game"><span class="nav-ico">🎮</span><span>3D Game</span></button>
           <button class="nav-item" type="button" data-section="web"><span class="nav-ico">🌐</span><span>Web</span></button>
           <button class="nav-item" type="button" data-section="automations"><span class="nav-ico">⏰</span><span>Automations</span></button>
           <button class="nav-item" type="button" data-section="memory"><span class="nav-ico">🧠</span><span>Memory</span></button>
@@ -136,6 +137,93 @@
               </div>
               <div id="sitesGrid" class="sites-grid">
                 <div class="empty-hint">No hosted sites yet. Chat me bolo "ek portfolio website banao aur host karo".</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 3D Game Studio -->
+          <section id="view-game" class="view" data-view="game">
+            <div class="section-inner wide game-studio">
+              <div class="game-hero">
+                <div class="game-hero-copy">
+                  <span class="game-eyebrow">MAX AI · GAME STUDIO</span>
+                  <h2 class="section-title">🎮 3D Game Studio</h2>
+                  <p class="section-sub">Bolo kaunsa game chahiye — Max AI complete playable 3D game banakar host karta hai. Three.js locally vendored, keyboard + touch controls, HUD, lighting, shadows aur offline-ready.</p>
+                  <div class="game-hero-chips">
+                    <button class="chip" type="button" data-game-prompt="Build a complete playable 3D game for me. Pick the best genre for my idea and publish it with create_3d_game. Reply with the live URL and controls.">🎲 Surprise me</button>
+                    <button class="chip" type="button" data-goto="chat">💬 Ask Max AI</button>
+                  </div>
+                </div>
+                <div class="game-hero-view">
+                  <canvas id="gameHeroCanvas" aria-label="Interactive 3D Game Studio preview"></canvas>
+                  <span class="game-hero-badge">Three.js · vendored · offline</span>
+                </div>
+              </div>
+
+              <div class="game-section-head">
+                <div>
+                  <h3>🚀 Start from a template</h3>
+                  <p class="section-sub">Template par click karo — chat me ready prompt aa jayega, bas send karo.</p>
+                </div>
+              </div>
+              <div id="gameTemplates" class="game-template-grid">
+                <button class="game-template" type="button" data-genre="runner" data-title="Neon Runner" data-theme="neon" data-prompt="Build a complete playable 3D endless runner game called 'Neon Runner' with a neon theme, 3 lanes, obstacles, coins, jump, keyboard + touch controls, HUD, restart and shadows. Use create_3d_game, publish it and reply with the live URL and controls.">
+                  <span class="game-template-ico">🏃</span>
+                  <span class="game-template-name">Runner</span>
+                  <span class="game-template-desc">Endless 3-lane dash with coins &amp; obstacles</span>
+                </button>
+                <button class="game-template" type="button" data-genre="platformer" data-title="Sky Hopper" data-theme="forest" data-prompt="Build a complete playable 3D platformer game called 'Sky Hopper' with a forest theme, floating platforms, coins, goal flag, gravity/jump physics, keyboard + touch controls, HUD, restart and shadows. Use create_3d_game, publish it and reply with the live URL and controls.">
+                  <span class="game-template-ico">🧱</span>
+                  <span class="game-template-name">Platformer</span>
+                  <span class="game-template-desc">Jump across floating platforms &amp; collect coins</span>
+                </button>
+                <button class="game-template" type="button" data-genre="fps" data-title="Arena Strike" data-theme="neon" data-prompt="Build a complete playable 3D FPS arena game called 'Arena Strike' with a neon theme, pointer lock mouse look, WASD movement, shooting, enemy waves, health, score, keyboard + touch controls, HUD, restart and shadows. Use create_3d_game, publish it and reply with the live URL and controls.">
+                  <span class="game-template-ico">🎯</span>
+                  <span class="game-template-name">FPS Arena</span>
+                  <span class="game-template-desc">Pointer-lock shooter with waves of enemies</span>
+                </button>
+                <button class="game-template" type="button" data-genre="maze" data-title="Crystal Maze" data-theme="space" data-prompt="Build a complete playable 3D maze escape game called 'Crystal Maze' with a space theme, procedural maze walls, crystals to collect, exit portal, timer, keyboard + touch controls, HUD, restart and shadows. Use create_3d_game, publish it and reply with the live URL and controls.">
+                  <span class="game-template-ico">🌀</span>
+                  <span class="game-template-name">Maze</span>
+                  <span class="game-template-desc">Collect crystals and escape the procedural maze</span>
+                </button>
+                <button class="game-template" type="button" data-genre="tower-defense" data-title="Tower Guard" data-theme="desert" data-prompt="Build a complete playable 3D tower defense game called 'Tower Guard' with a desert theme, enemy waves following a path, buildable tower pads, projectiles, gold, lives, keyboard + touch controls, HUD, restart and shadows. Use create_3d_game, publish it and reply with the live URL and controls.">
+                  <span class="game-template-ico">🏰</span>
+                  <span class="game-template-name">Tower Defense</span>
+                  <span class="game-template-desc">Build towers, survive waves, defend the base</span>
+                </button>
+                <button class="game-template" type="button" data-genre="arena" data-title="Neon Arena.io" data-theme="cyber" data-prompt="Build a complete playable 3D io-style arena game called 'Neon Arena.io' with a cyber theme, player vs bots, auto-aim shooting, collectible orbs, health, leaderboard-style score, keyboard + touch controls, HUD, restart and shadows. Use create_3d_game, publish it and reply with the live URL and controls.">
+                  <span class="game-template-ico">🤖</span>
+                  <span class="game-template-name">io Arena</span>
+                  <span class="game-template-desc">Battle bots, collect orbs, top the arena</span>
+                </button>
+              </div>
+
+              <div class="game-section-head">
+                <div>
+                  <h3>🕹 My 3D Games</h3>
+                  <p class="section-sub">Hosted games (kind: game) — Play, Preview, Copy URL ya Delete karo.</p>
+                </div>
+                <button id="gamesRefresh" class="btn btn-ghost btn-sm" type="button">↻ Refresh</button>
+              </div>
+              <div id="gamesGrid" class="sites-grid">
+                <div class="empty-hint">No 3D games yet. Upar koi template choose karo ya chat me bolo "ek 3D runner game banao".</div>
+              </div>
+
+              <div class="game-section-head">
+                <div>
+                  <h3>🌿 CC0 Asset Library</h3>
+                  <p class="section-sub">Poly Haven models &amp; textures — sab CC0 (free, no attribution needed).</p>
+                </div>
+                <span class="game-cc0-badge">CC0 · Poly Haven</span>
+              </div>
+              <form id="gameAssetForm" class="game-asset-search">
+                <input id="gameAssetSearch" class="search-input" type="search" placeholder="Search rocks, trees, brick, metal…" aria-label="Search game assets" />
+                <button id="gameAssetSearchBtn" class="btn btn-primary btn-sm" type="submit">🔍 Search</button>
+              </form>
+              <div id="gameAssetNote" class="game-asset-note">Search free CC0 assets for your games. Ask Max AI to download any asset into your game.</div>
+              <div id="gameAssetsGrid" class="game-asset-grid">
+                <div class="empty-hint">Asset library load ho rahi hai…</div>
               </div>
             </div>
           </section>
@@ -330,6 +418,7 @@
           <button class="bottom-nav-item active" type="button" data-section="chat"><span>💬</span><small>Chat</small></button>
           <button class="bottom-nav-item" type="button" data-section="files"><span>📁</span><small>Files</small></button>
           <button class="bottom-nav-item" type="button" data-section="sites"><span>🚀</span><small>Sites</small></button>
+          <button class="bottom-nav-item" type="button" data-section="game"><span>🎮</span><small>3D Game</small></button>
           <button class="bottom-nav-item" type="button" data-section="memory"><span>🧠</span><small>Memory</small></button>
           <button class="bottom-nav-item" type="button" data-section="skills"><span>🧩</span><small>Skills</small></button>
           <button class="bottom-nav-item" type="button" data-section="settings"><span>⚙️</span><small>Settings</small></button>
@@ -356,6 +445,7 @@
         </div>
       </div>
     </div>
+    <script type="module" src="/game-studio.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

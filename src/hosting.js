@@ -178,7 +178,7 @@ function detectEntry(files) {
 }
 
 function formatMeta(meta) {
-  return {
+  const out = {
     slug: meta.slug,
     title: meta.title,
     createdAt: meta.createdAt,
@@ -187,6 +187,10 @@ function formatMeta(meta) {
     size: meta.size,
     fileCount: meta.fileCount,
   };
+  if (meta.kind) out.kind = String(meta.kind);
+  if (meta.genre) out.genre = String(meta.genre);
+  if (meta.theme) out.theme = String(meta.theme);
+  return out;
 }
 
 export function resolvePublicBase(env = {}, requestOrigin = '') {
@@ -364,7 +368,7 @@ export class HostingStore {
     return collected;
   }
 
-  createSite({ slug, title, files, directory, entry } = {}) {
+  createSite({ slug, title, files, directory, entry, kind, genre, theme } = {}) {
     this.sync();
     const s = slug ? validateSlug(slug) : this.uniqueSlug(title || 'site');
     const collected = this.collectInput({ files, directory });
@@ -407,6 +411,12 @@ export class HostingStore {
       size: totalSize,
       fileCount: collected.length,
     };
+    const nextKind = kind ?? existing?.kind;
+    const nextGenre = genre ?? existing?.genre;
+    const nextTheme = theme ?? existing?.theme;
+    if (nextKind) meta.kind = String(nextKind);
+    if (nextGenre) meta.genre = String(nextGenre);
+    if (nextTheme) meta.theme = String(nextTheme);
     this.sites.set(s, meta);
     this.save();
     this.queueGitHubSync(s, 'push');

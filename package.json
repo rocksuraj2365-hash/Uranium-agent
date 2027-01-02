@@ -1,7 +1,7 @@
 {
   "name": "max-ai",
   "version": "1.0.0",
-  "description": "Max AI \u2014 self-hosted personal AI agent (Gemini / xAI Grok) with CLI + web UI, tools, memory wiki, skills, documents, subagents and approval guard.",
+  "description": "Max AI — self-hosted personal AI agent (Gemini / xAI Grok) with CLI + web UI, tools, memory wiki, skills, documents, subagents and approval guard.",
   "type": "module",
   "main": "server.js",
   "bin": {
@@ -26,5 +26,8 @@
     "tool-calling",
     "self-hosted"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "three": "^0.180.0"
+  }
 }

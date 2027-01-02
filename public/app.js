@@ -30,6 +30,13 @@
     filesRefresh: $('filesRefresh'),
     sitesGrid: $('sitesGrid'),
     sitesRefresh: $('sitesRefresh'),
+    gamesGrid: $('gamesGrid'),
+    gamesRefresh: $('gamesRefresh'),
+    gameTemplates: $('gameTemplates'),
+    gameAssetForm: $('gameAssetForm'),
+    gameAssetSearch: $('gameAssetSearch'),
+    gameAssetNote: $('gameAssetNote'),
+    gameAssetsGrid: $('gameAssetsGrid'),
     fileSearch: $('fileSearch'),
     automationsList: $('automationsList'),
     automationForm: $('automationForm'),
@@ -87,6 +94,9 @@
     files: [],
     fileFilter: '',
     sites: [],
+    games: [],
+    gameAssets: [],
+    gameAssetsLoaded: false,
     automations: [],
     memoryPages: [],
     memoryMode: 'idle', // idle | edit | new
@@ -101,6 +111,7 @@
     chat: { title: 'Chat', sub: 'tools · memory · subagents · approval guard' },
     files: { title: 'Files', sub: 'previews for images, PDF, video, audio, HTML, docs & ZIP' },
     sites: { title: 'Sites', sub: 'hosted static/SPA sites with live URLs' },
+    game: { title: '3D Game', sub: 'Game Studio · Three.js games · CC0 assets' },
     web: { title: 'Web', sub: 'search · news · images · fetch' },
     automations: { title: 'Automations', sub: 'scheduled prompts' },
     memory: { title: 'Memory', sub: 'profile · preferences · topics' },
@@ -559,6 +570,7 @@
     if (!silent) {
       if (section === 'files') loadFiles();
       else if (section === 'sites') loadSites();
+      else if (section === 'game') { loadGames(); if (!state.gameAssetsLoaded) loadGameAssets(); }
       else if (section === 'automations') loadAutomations();
       else if (section === 'memory') loadMemory();
       else if (section === 'skills') loadSkills();
@@ -676,7 +688,7 @@
   }
 
   function openSitePreview(site) {
-    els.previewIcon.textContent = '🚀';
+    els.previewIcon.textContent = site.kind === 'game' ? '🎮' : '🚀';
     els.previewTitle.textContent = site.title || site.slug;
     const bits = [`/${site.slug}/`];
     if (site.fileCount !== undefined) bits.push(`${site.fileCount} files`);
@@ -690,7 +702,7 @@
     els.previewBody.innerHTML = '';
     const frame = document.createElement('iframe');
     frame.className = 'preview-frame preview-html';
-    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-same-origin');
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-same-origin allow-pointer-lock');
     frame.title = site.title || site.slug;
     frame.src = siteUrl(site);
     els.previewBody.appendChild(frame);
@@ -704,7 +716,7 @@
     head.className = 'site-card-head';
     const icon = document.createElement('span');
     icon.className = 'site-icon';
-    icon.textContent = '🚀';
+    icon.textContent = site.kind === 'game' ? '🎮' : '🚀';
     const info = document.createElement('div');
     info.className = 'site-info';
     const title = document.createElement('div');
@@ -796,6 +808,176 @@
       renderSites();
     } catch (err) {
       els.sitesGrid.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+
+  /* ---------------- 3D Game Studio ---------------- */
+  function prefillChat(prompt) {
+    switchSection('chat', { silent: true });
+    els.input.value = prompt;
+    autoGrow();
+    els.input.focus();
+    els.input.setSelectionRange(prompt.length, prompt.length);
+  }
+
+  function makeGameCard(site) {
+    const url = siteUrl(site);
+    const card = document.createElement('div');
+    card.className = 'site-card game-card';
+    const head = document.createElement('div');
+    head.className = 'site-card-head';
+    const icon = document.createElement('span');
+    icon.className = 'site-icon game';
+    icon.textContent = '🎮';
+    const info = document.createElement('div');
+    info.className = 'site-info';
+    const title = document.createElement('div');
+    title.className = 'site-title';
+    title.textContent = site.title || site.slug;
+    const meta = document.createElement('div');
+    meta.className = 'site-meta';
+    const bits = [`/${site.slug}/`];
+    if (site.genre) bits.push(site.genre.replace('-', ' '));
+    if (site.theme) bits.push(site.theme);
+    if (site.updatedAt) bits.push(formatDate(site.updatedAt));
+    meta.textContent = bits.join(' · ');
+    info.append(title, meta);
+    head.append(icon, info);
+
+    const link = document.createElement('a');
+    link.className = 'site-url';
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = url;
+
+    const actions = document.createElement('div');
+    actions.className = 'site-actions';
+    const play = document.createElement('a');
+    play.className = 'btn btn-primary btn-sm';
+    play.href = url;
+    play.target = '_blank';
+    play.rel = 'noopener noreferrer';
+    play.textContent = '▶ Play';
+    const preview = document.createElement('button');
+    preview.className = 'btn btn-ghost btn-sm';
+    preview.type = 'button';
+    preview.textContent = '👁 Preview';
+    preview.addEventListener('click', () => openSitePreview(site));
+    const copy = document.createElement('button');
+    copy.className = 'btn btn-ghost btn-sm';
+    copy.type = 'button';
+    copy.textContent = '📋 Copy URL';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        copy.textContent = '✓ Copied';
+      } catch {
+        const tmp = document.createElement('textarea');
+        tmp.value = url;
+        tmp.style.position = 'fixed';
+        tmp.style.opacity = '0';
+        document.body.appendChild(tmp);
+        tmp.select();
+        try { document.execCommand('copy'); copy.textContent = '✓ Copied'; } catch { copy.textContent = 'Copy failed'; }
+        tmp.remove();
+      }
+      setTimeout(() => (copy.textContent = '📋 Copy URL'), 1500);
+    });
+    const del = document.createElement('button');
+    del.className = 'btn btn-deny btn-sm';
+    del.type = 'button';
+    del.textContent = '🗑 Delete';
+    del.addEventListener('click', async () => {
+      if (!confirm(`Delete game "${site.title || site.slug}"?`)) return;
+      try {
+        await api(`/api/sites/${encodeURIComponent(site.slug)}`, { method: 'DELETE' });
+        await loadGames();
+        await loadSites();
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+    actions.append(play, preview, copy, del);
+    card.append(head, link, actions);
+    return card;
+  }
+
+  function renderGames() {
+    if (!els.gamesGrid) return;
+    els.gamesGrid.innerHTML = '';
+    if (!state.games.length) {
+      els.gamesGrid.innerHTML = '<div class="empty-hint">No 3D games yet. Upar koi template choose karo ya chat me bolo "ek 3D runner game banao".</div>';
+      return;
+    }
+    for (const site of state.games) els.gamesGrid.appendChild(makeGameCard(site));
+  }
+
+  async function loadGames() {
+    if (!els.gamesGrid) return;
+    try {
+      const data = await api('/api/sites');
+      state.games = (data.sites || []).filter((s) => s.kind === 'game');
+      renderGames();
+    } catch (err) {
+      els.gamesGrid.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderGameAssets() {
+    if (!els.gameAssetsGrid) return;
+    els.gameAssetsGrid.innerHTML = '';
+    if (!state.gameAssets.length) {
+      els.gameAssetsGrid.innerHTML = '<div class="empty-hint">Koi asset nahi mila. Try "rock", "tree", "brick" or "metal".</div>';
+      return;
+    }
+    for (const asset of state.gameAssets) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'game-asset-card';
+      card.title = `Ask Max AI to use ${asset.name} in a game`;
+      const thumb = document.createElement('div');
+      thumb.className = 'game-asset-thumb';
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = asset.name || asset.id;
+      img.src = asset.thumbnail || '';
+      img.addEventListener('error', () => {
+        img.remove();
+        thumb.textContent = asset.type === 'textures' ? '🧱' : '🧊';
+      });
+      thumb.appendChild(img);
+      const name = document.createElement('div');
+      name.className = 'game-asset-name';
+      name.textContent = asset.name || asset.id;
+      const meta = document.createElement('div');
+      meta.className = 'game-asset-meta';
+      const cats = (asset.categories || []).slice(0, 2).join(' · ');
+      meta.textContent = `${asset.type || 'asset'}${cats ? ` · ${cats}` : ''} · CC0`;
+      card.append(thumb, name, meta);
+      card.addEventListener('click', () => {
+        prefillChat(`Build a complete playable 3D game and use the CC0 Poly Haven asset "${asset.id}" (${asset.name || asset.id}) in it. Search/download it with search_game_assets/download_game_asset if useful, publish with create_3d_game and reply with the live URL.`);
+      });
+      els.gameAssetsGrid.appendChild(card);
+    }
+  }
+
+  async function loadGameAssets(query = '') {
+    if (!els.gameAssetsGrid) return;
+    els.gameAssetsGrid.innerHTML = '<div class="empty-hint">Assets search ho rahe hain…</div>';
+    try {
+      const q = encodeURIComponent(query || '');
+      const data = await api(`/api/game-assets?q=${q}&type=both&limit=24`);
+      state.gameAssets = data.assets || [];
+      state.gameAssetsLoaded = true;
+      renderGameAssets();
+      if (els.gameAssetNote) {
+        const src = data.source === 'fallback' ? 'curated CC0 fallback list' : 'Poly Haven live API';
+        els.gameAssetNote.textContent = `${data.count ?? state.gameAssets.length} CC0 asset(s) from ${src}. Click any asset to ask Max AI to use it in your game.`;
+      }
+    } catch (err) {
+      if (els.gameAssetsGrid) els.gameAssetsGrid.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
     }
   }
 
@@ -1980,6 +2162,22 @@
     });
   });
 
+
+  if (els.gamesRefresh) els.gamesRefresh.addEventListener('click', loadGames);
+  if (els.gameTemplates) {
+    els.gameTemplates.querySelectorAll('.game-template').forEach((btn) => {
+      btn.addEventListener('click', () => prefillChat(btn.dataset.prompt || 'Build a complete playable 3D game with create_3d_game.'));
+    });
+  }
+  document.querySelectorAll('[data-game-prompt]').forEach((btn) => {
+    btn.addEventListener('click', () => prefillChat(btn.getAttribute('data-game-prompt')));
+  });
+  if (els.gameAssetForm) {
+    els.gameAssetForm.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      loadGameAssets(els.gameAssetSearch ? els.gameAssetSearch.value : '');
+    });
+  }
   if (els.previewClose) els.previewClose.addEventListener('click', closePreview);
   if (els.previewModal) {
     els.previewModal.addEventListener('click', (ev) => {
