@@ -351,3 +351,25 @@ test('Game Studio UI includes Battle Royale + Survival templates, category filte
   assert.match(prompt, /survival/);
   assert.match(prompt, /Quality checklist/);
 });
+
+test('3D game skill and prompt teach correct asset loading and error prevention', () => {
+  const skill = fs.readFileSync(path.join(process.cwd(), 'skills', '3d-game-design', 'SKILL.md'), 'utf8');
+  for (const word of [
+    'Common errors and fixes',
+    'RA.has(',
+    'SRGBColorSpace',
+    'never hotlink',
+    'Unknown runtime asset',
+    'node --check',
+    'relative paths',
+    'fallback',
+    'download_game_asset',
+    'bundle_game_assets',
+  ]) {
+    assert.match(skill, new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+  }
+  const prompt = fs.readFileSync(path.join(process.cwd(), 'src', 'prompt.js'), 'utf8');
+  for (const word of ['load_skill 3d-game-design', 'RA.has(id)', 'never hotlink remote URLs', 'before publishing', 'exact blocker']) {
+    assert.match(prompt, new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+  }
+});
