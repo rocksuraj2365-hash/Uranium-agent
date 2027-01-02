@@ -31,6 +31,7 @@ import {
 import { SubagentProfileStore } from './src/subagent-profiles.js';
 import { HostingStore, HostingError, resolvePublicBase } from './src/hosting.js';
 import { searchGameAssets } from './src/tools/game.js';
+import { loadAssetThumb, loadAssetFile, listGameAssetCategories, GAME_ASSET_COUNT } from './src/game-assets.js';
 import { AutomationStore, createScheduler, runAutomationNow, formatAutomation } from './src/automations.js';
 import {
   GoogleOAuthError,
@@ -625,6 +626,12 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
         return sendJson(res, 200, { ok: true }, { 'Set-Cookie': auth.clearCookie(req) });
       }
 
+      // Standalone game asset library UI (public/game-assets/index.html).
+      if ((method === 'GET' || method === 'HEAD') && (pathname === '/game-assets' || pathname === '/game-assets/')) {
+        res.writeHead(302, { Location: '/game-assets/index.html' });
+        return res.end();
+      }
+
       // styles.css must load on the login page without authentication.
       if ((method === 'GET' || method === 'HEAD') && pathname === '/styles.css') {
         if (serveStatic(req, res, pathname)) return;
@@ -655,9 +662,60 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
         if (method === 'GET' && pathname === '/api/game-assets') {
           const q = url.searchParams.get('q') || '';
           const type = url.searchParams.get('type') || 'both';
-          const limit = Number(url.searchParams.get('limit') || 24);
-          const result = await searchGameAssets({ query: q, type, limit, fetchImpl });
-          return sendJson(res, 200, result);
+          const category = url.searchParams.get('category') || '';
+          const limitParam = url.searchParams.get('limit');
+          const limit = limitParam ? Number(limitParam) : 300;
+          const offset = Number(url.searchParams.get('offset') || 0);
+          const result = await searchGameAssets({ query: q, type, category, limit, offset, fetchImpl });
+          return sendJson(res, 200, {
+            ...result,
+            count: result.total,
+            returned: result.assets.length,
+            total: GAME_ASSET_COUNT,
+            catalogCount: GAME_ASSET_COUNT,
+            categories: listGameAssetCategories(),
+          });
+        }
+        const assetThumbMatch = pathname.match(/^\/api\/game-assets\/thumb\/([^/]+)$/);
+        if ((method === 'GET' || method === 'HEAD') && assetThumbMatch) {
+          const id = decodeURIComponent(assetThumbMatch[1]);
+          try {
+            const thumb = await loadAssetThumb(id, { config, fetchImpl, refresh: url.searchParams.get('refresh') === '1', allowLivePolyHaven: url.searchParams.get('ph') === '1' });
+            if (!thumb) return sendJson(res, 404, { error: 'Asset not found.' });
+            res.writeHead(200, {
+              'Content-Type': thumb.contentType,
+              'Content-Length': thumb.body.length,
+              'Cache-Control': 'public, max-age=86400',
+              'X-Asset-Source': thumb.source,
+              'Access-Control-Allow-Origin': '*',
+            });
+            if (method === 'HEAD') return res.end();
+            return res.end(thumb.body);
+          } catch (err) {
+            return sendJson(res, 502, { error: `Thumbnail unavailable: ${err.message}` });
+          }
+        }
+        const assetFileMatch = pathname.match(/^\/api\/game-assets\/file\/([^/]+)$/);
+        if ((method === 'GET' || method === 'HEAD') && assetFileMatch) {
+          const id = decodeURIComponent(assetFileMatch[1]);
+          const assetUrl = url.searchParams.get('url') || '';
+          const kind = url.searchParams.get('kind') || 'auto';
+          try {
+            const file = await loadAssetFile({ id, url: assetUrl, config, fetchImpl, kind, refresh: url.searchParams.get('refresh') === '1' });
+            if (file.error) return sendJson(res, file.status || 502, { error: file.error });
+            res.writeHead(200, {
+              'Content-Type': file.contentType || 'application/octet-stream',
+              'Content-Length': file.body.length,
+              'Content-Disposition': `inline; filename="${String(file.filename || id || 'asset').replace(/["\\]/g, '')}"`,
+              'Cache-Control': 'public, max-age=86400',
+              'X-Asset-Source': file.source || 'proxy',
+              'Access-Control-Allow-Origin': '*',
+            });
+            if (method === 'HEAD') return res.end();
+            return res.end(file.body);
+          } catch (err) {
+            return sendJson(res, 502, { error: `Asset file unavailable: ${err.message}` });
+          }
         }
         if (method === 'POST' && pathname === '/api/sites') {
           const body = await readJsonBody(req, MAX_SITE_BODY_BYTES);

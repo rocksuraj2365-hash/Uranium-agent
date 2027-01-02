@@ -35,6 +35,7 @@
     gameTemplates: $('gameTemplates'),
     gameAssetForm: $('gameAssetForm'),
     gameAssetSearch: $('gameAssetSearch'),
+    gameAssetCategory: $('gameAssetCategory'),
     gameAssetNote: $('gameAssetNote'),
     gameAssetsGrid: $('gameAssetsGrid'),
     fileSearch: $('fileSearch'),
@@ -843,7 +844,7 @@
     const meta = document.createElement('div');
     meta.className = 'site-meta';
     const bits = [`/${site.slug}/`];
-    if (site.genre) bits.push(site.genre.replace('-', ' '));
+    if (site.genre) bits.push(String(site.genre).replaceAll('-', ' '));
     if (site.theme) bits.push(site.theme);
     if (site.updatedAt) bits.push(formatDate(site.updatedAt));
     meta.textContent = bits.join(' · ');
@@ -947,10 +948,17 @@
       const img = document.createElement('img');
       img.loading = 'lazy';
       img.alt = asset.name || asset.id;
-      img.src = asset.thumbnail || '';
+      const localThumb = `/api/game-assets/thumb/${encodeURIComponent(asset.id)}`;
+      let triedLocal = false;
+      img.src = asset.thumbnailProxy || localThumb;
       img.addEventListener('error', () => {
+        if (!triedLocal) {
+          triedLocal = true;
+          img.src = localThumb;
+          return;
+        }
         img.remove();
-        thumb.textContent = asset.type === 'textures' ? '🧱' : '🧊';
+        thumb.textContent = asset.type === 'textures' ? '🧱' : asset.type === 'sounds' ? '🔊' : asset.type === 'ui' ? '🎯' : '🧊';
       });
       thumb.appendChild(img);
       const name = document.createElement('div');
@@ -959,27 +967,30 @@
       const meta = document.createElement('div');
       meta.className = 'game-asset-meta';
       const cats = (asset.categories || []).slice(0, 2).join(' · ');
-      meta.textContent = `${asset.type || 'asset'}${cats ? ` · ${cats}` : ''} · CC0`;
+      meta.textContent = `${asset.type || 'asset'}${cats ? ` · ${cats}` : ''} · ${asset.source === 'polyhaven' ? 'CC0' : 'offline'}`;
       card.append(thumb, name, meta);
       card.addEventListener('click', () => {
-        prefillChat(`Build a complete playable 3D game and use the CC0 Poly Haven asset "${asset.id}" (${asset.name || asset.id}) in it. Search/download it with search_game_assets/download_game_asset if useful, publish with create_3d_game and reply with the live URL.`);
+        prefillChat(`Build a complete playable 3D game and use the asset "${asset.id}" (${asset.name || asset.id}${asset.runtimeBuilder ? `, runtime builder ${asset.runtimeBuilder}` : ''}) in it. Bundle/download it with bundle_game_assets/download_game_asset if useful, publish with create_3d_game and reply with the live URL.`);
       });
       els.gameAssetsGrid.appendChild(card);
     }
   }
 
-  async function loadGameAssets(query = '') {
+  async function loadGameAssets(query = '', category = '') {
     if (!els.gameAssetsGrid) return;
     els.gameAssetsGrid.innerHTML = '<div class="empty-hint">Assets search ho rahe hain…</div>';
     try {
       const q = encodeURIComponent(query || '');
-      const data = await api(`/api/game-assets?q=${q}&type=both&limit=24`);
+      const cat = encodeURIComponent(category || '');
+      const data = await api(`/api/game-assets?q=${q}&type=both&category=${cat}&limit=36`);
       state.gameAssets = data.assets || [];
       state.gameAssetsLoaded = true;
       renderGameAssets();
       if (els.gameAssetNote) {
-        const src = data.source === 'fallback' ? 'curated CC0 fallback list' : 'Poly Haven live API';
-        els.gameAssetNote.textContent = `${data.count ?? state.gameAssets.length} CC0 asset(s) from ${src}. Click any asset to ask Max AI to use it in your game.`;
+        const total = data.total ?? data.catalogCount ?? data.count ?? state.gameAssets.length;
+        const shown = data.returned ?? state.gameAssets.length;
+        const src = data.source === 'fallback' ? 'local catalog (offline fallback)' : data.source === 'polyhaven' ? 'catalog + live Poly Haven' : 'Max AI catalog';
+        els.gameAssetNote.textContent = `${total} assets in library · showing ${shown} from ${src}. Click any asset to ask Max AI to use it in your game.`;
       }
     } catch (err) {
       if (els.gameAssetsGrid) els.gameAssetsGrid.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
@@ -2379,7 +2390,12 @@
   if (els.gameAssetForm) {
     els.gameAssetForm.addEventListener('submit', (ev) => {
       ev.preventDefault();
-      loadGameAssets(els.gameAssetSearch ? els.gameAssetSearch.value : '');
+      loadGameAssets(els.gameAssetSearch ? els.gameAssetSearch.value : '', els.gameAssetCategory ? els.gameAssetCategory.value : '');
+    });
+  }
+  if (els.gameAssetCategory) {
+    els.gameAssetCategory.addEventListener('change', () => {
+      loadGameAssets(els.gameAssetSearch ? els.gameAssetSearch.value : '', els.gameAssetCategory.value);
     });
   }
   if (els.previewClose) els.previewClose.addEventListener('click', closePreview);

@@ -115,6 +115,7 @@ export function loadConfig(env = process.env) {
     skillsDir: path.resolve(workspaceRoot, env.SKILLS_DIR || 'skills'),
     sitesDir: path.resolve(workspaceRoot, env.SITES_DIR || 'sites'),
     sitesFile: path.resolve(workspaceRoot, env.SITES_FILE || path.join('data', 'sites.json')),
+    assetCacheDir: path.resolve(workspaceRoot, env.ASSET_CACHE_DIR || path.join('data', 'asset-cache')),
     publicUrl: String(env.PUBLIC_URL || '').trim().replace(/\/+$/, ''),
     hostingRepo: String(env.HOSTING_REPO || '').trim(),
     autoApprove: autoApproveDefault,

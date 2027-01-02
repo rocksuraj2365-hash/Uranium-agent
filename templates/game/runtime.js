@@ -1,6 +1,8 @@
 import * as THREE from './vendor/three.module.min.js';
+import { createRuntimeAssets } from './assets/runtime-assets.js';
 
 const GAME = __GAME_CONFIG__;
+const RA = createRuntimeAssets(THREE);
 
 /* ------------------------------------------------------------------ */
 /* Small utilities                                                     */
@@ -76,6 +78,26 @@ scene.add(sun.target);
 const rim = new THREE.PointLight(palette.accent, 30, 60, 2);
 rim.position.set(-18, 12, -16);
 scene.add(rim);
+
+// Gradient sky dome (all genres) — gives depth and a polished horizon.
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(320, 24, 14),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      topColor: { value: new THREE.Color(palette.sky).offsetHSL(0, 0.05, 0.12) },
+      bottomColor: { value: new THREE.Color(palette.fog) },
+      horizonColor: { value: new THREE.Color(palette.accent).lerp(new THREE.Color(palette.sky), 0.72) },
+    },
+    vertexShader: 'varying vec3 vWorld; void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vWorld = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }',
+    fragmentShader: 'uniform vec3 topColor; uniform vec3 bottomColor; uniform vec3 horizonColor; varying vec3 vWorld; void main(){ float h = normalize(vWorld).y; vec3 c = mix(bottomColor, horizonColor, smoothstep(-0.08, 0.18, h)); c = mix(c, topColor, smoothstep(0.12, 0.75, h)); gl_FragColor = vec4(c, 1.0); }',
+  })
+);
+skyDome.frustumCulled = false;
+skyDome.renderOrder = -10;
+scene.add(skyDome);
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -355,42 +377,37 @@ function addPlayerMesh(parent, color) {
 
 function addDecor(group, pal, count = 44, radius = 34, inner = 10, kind = 'auto') {
   const style = kind === 'auto' ? (hashStr(GAME.theme) % 3) : 0;
-  const trunkMat = stdMat(pal.obstacle);
-  const leafMat = stdMat(pal.ground2, { emissive: pal.accent, emissiveIntensity: style === 1 ? 0.15 : 0 });
-  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 2.2, 6);
-  const leafGeo = style === 2 ? new THREE.ConeGeometry(1.5, 3.2, 6) : new THREE.IcosahedronGeometry(1.45, 0);
-  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
-  const rockMat = stdMat(pal.obstacle, { roughness: 0.95 });
+  const treeAssets = ['rt_pine_tree', 'rt_oak_tree', 'rt_birch_tree', 'rt_palm_tree', 'rt_autumn_tree', 'rt_snowy_pine'];
+  const rockAssets = ['rt_rock_medium', 'rt_rock_large', 'rt_rock_small', 'rt_boulder_mossy'];
   for (let i = 0; i < count; i++) {
     const a = (i / count) * TAU + rand(-0.08, 0.08);
     const r = rand(inner, radius);
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
-    if (i % 3 === 2) {
-      const rock = new THREE.Mesh(rockGeo, rockMat);
-      const s = rand(0.6, 1.8);
-      rock.scale.set(s, s * rand(0.6, 1.1), s);
-      rock.position.set(x, s * 0.4, z);
-      rock.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      group.add(rock);
+    const roll = i % 5;
+    let mesh;
+    if (roll === 3 || roll === 4) {
+      mesh = RA.build(rockAssets[i % rockAssets.length]);
+      mesh.scale.setScalar(rand(0.7, 1.5));
+      mesh.position.set(x, 0, z);
+      mesh.rotation.y = rand(0, TAU);
     } else {
-      const tree = new THREE.Group();
-      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-      trunk.position.y = 1.1;
-      trunk.castShadow = true;
-      tree.add(trunk);
-      const leaf = new THREE.Mesh(leafGeo, leafMat);
-      leaf.position.y = 3.0;
-      leaf.rotation.y = rand(0, 3);
-      leaf.castShadow = true;
-      tree.add(leaf);
-      const s = rand(0.75, 1.55);
-      tree.scale.setScalar(s);
-      tree.position.set(x, 0, z);
-      group.add(tree);
+      mesh = RA.build(treeAssets[(i + style) % treeAssets.length]);
+      mesh.scale.setScalar(rand(0.75, 1.35));
+      mesh.position.set(x, 0, z);
+      mesh.rotation.y = rand(0, TAU);
     }
+    group.add(mesh);
+  }
+  // Scatter small bushes/grass for ground detail.
+  for (let i = 0; i < Math.min(36, Math.round(count * 0.8)); i++) {
+    const a = rand(0, TAU);
+    const r = rand(inner * 0.6, radius);
+    const bush = RA.build(i % 3 === 0 ? 'rt_bush' : i % 3 === 1 ? 'rt_grass_tuft' : 'rt_flower_patch');
+    bush.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    bush.rotation.y = rand(0, TAU);
+    bush.scale.setScalar(rand(0.7, 1.4));
+    group.add(bush);
   }
 }
 
@@ -432,11 +449,15 @@ function showOverlay(title, text, button = '▶ Play Again') {
   overlay.classList.remove('hidden');
   hud.classList.add('hidden');
   crosshair.classList.add('hidden');
+  setExtraHud('');
+  $('stormVignette')?.classList.add('hidden');
 }
 function hideOverlay() {
   overlay.classList.add('hidden');
   hud.classList.remove('hidden');
-  crosshair.classList.toggle('hidden', state.genre !== 'fps');
+  const lookGenre = ['fps', 'battle-royale', 'survival'].includes(state.genre);
+  crosshair.classList.toggle('hidden', !lookGenre);
+  setExtraHud(extraMode());
 }
 function clearGroup() {
   if (!state.group) return;
@@ -453,12 +474,44 @@ function clearGroup() {
   });
   state.group = null;
 }
+function clearCameraAttachments() {
+  while (camera.children.length) {
+    const c = camera.children[0];
+    camera.remove(c);
+    c.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) { if (m.map) m.map.dispose(); m.dispose(); }
+      }
+    });
+  }
+}
 function newGroup() {
   clearGroup();
+  clearCameraAttachments();
+  camera.fov = 62;
+  camera.rotation.set(0, 0, 0);
+  camera.updateProjectionMatrix();
   const g = new THREE.Group();
   scene.add(g);
   state.group = g;
   return g;
+}
+function setExtraHud(mode) {
+  const stats = $('gameStats');
+  const minimap = $('minimap');
+  const buildBar = $('buildBar');
+  const storm = $('stormVignette');
+  if (stats) stats.classList.toggle('hidden', !(mode === 'br' || mode === 'survival'));
+  if (minimap) minimap.classList.toggle('hidden', mode !== 'br');
+  if (buildBar) buildBar.classList.toggle('hidden', mode !== 'survival');
+  if (storm) storm.classList.add('hidden');
+}
+function extraMode() {
+  if (state.genre === 'battle-royale') return 'br';
+  if (state.genre === 'survival') return 'survival';
+  return '';
 }
 function saveBest() {
   if (state.score > state.best) {
@@ -485,6 +538,8 @@ function lose(text) {
 }
 function controlsText(genre) {
   const map = {
+    'battle-royale': 'Keyboard: WASD move · mouse look · click/Space shoot · Shift sprint · Space jump · E loot · R restart\nTouch: joystick move · drag to look · ✦ shoot · ⤒ jump',
+    survival: 'Keyboard: WASD move · drag mouse to look · E/F gather or attack · 1–4 select build · B build · Q eat · Shift sprint · Space jump · R restart\nTouch: joystick move · drag to look · ✦ gather/attack · ⤒ jump · tap build buttons',
     runner: 'Keyboard: A/D or ←/→ change lane · Space jump · R restart\nTouch: joystick left/right · ⤒ jump',
     platformer: 'Keyboard: WASD/arrows move · Space jump · R restart\nTouch: joystick move · ⤒ jump',
     fps: 'Keyboard: WASD move · mouse look · click/Space shoot · R restart\nTouch: joystick move · drag to look · ✦ shoot',
@@ -1631,9 +1686,1311 @@ function handleSandboxPlaceAtPointer(ev) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Shared helpers for Battle Royale & Survival                         */
+/* ------------------------------------------------------------------ */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a |= 0;
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildTerrainMesh(size, seg, heightFn, colorFn) {
+  const geo = new THREE.PlaneGeometry(size, size, seg, seg);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const y = heightFn(x, z);
+    pos.setY(i, y);
+    colorFn(x, y, z, tmp);
+    colors[i * 3] = tmp.r;
+    colors[i * 3 + 1] = tmp.g;
+    colors[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0.02, flatShading: true });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function spawnBurst(w, x, y, z, color, count = 10, speed = 4, size = 0.1) {
+  if (!w || !w.particles) return;
+  for (let i = 0; i < count; i++) {
+    const geo = new THREE.BoxGeometry(size, size, size);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    w.group.add(mesh);
+    const a = Math.random() * TAU;
+    const up = 0.5 + Math.random() * 1.2;
+    w.particles.push({
+      mesh,
+      vx: Math.cos(a) * speed * (0.4 + Math.random() * 0.6),
+      vy: speed * up,
+      vz: Math.sin(a) * speed * (0.4 + Math.random() * 0.6),
+      life: 0.35 + Math.random() * 0.45,
+      maxLife: 0.8,
+    });
+  }
+}
+
+function updateBursts(w, dt) {
+  if (!w || !w.particles) return;
+  for (let i = w.particles.length - 1; i >= 0; i--) {
+    const p = w.particles[i];
+    p.life -= dt;
+    if (p.life <= 0) {
+      w.group.remove(p.mesh);
+      p.mesh.geometry.dispose();
+      p.mesh.material.dispose();
+      w.particles.splice(i, 1);
+      continue;
+    }
+    p.vy -= 12 * dt;
+    p.mesh.position.x += p.vx * dt;
+    p.mesh.position.y += p.vy * dt;
+    p.mesh.position.z += p.vz * dt;
+    p.mesh.material.opacity = Math.max(0, p.life / 0.7);
+    p.mesh.rotation.x += dt * 7;
+    p.mesh.rotation.y += dt * 5;
+  }
+}
+
+function addTracer(w, from, to, color = 0xffe28a) {
+  if (!w || !w.tracers) return;
+  const geo = new THREE.BufferGeometry().setFromPoints([from.clone(), to.clone()]);
+  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
+  const line = new THREE.Line(geo, mat);
+  w.group.add(line);
+  w.tracers.push({ line, ttl: 0.09, max: 0.09 });
+}
+
+function updateTracers(w, dt) {
+  if (!w || !w.tracers) return;
+  for (let i = w.tracers.length - 1; i >= 0; i--) {
+    const t = w.tracers[i];
+    t.ttl -= dt;
+    if (t.ttl <= 0) {
+      w.group.remove(t.line);
+      t.line.geometry.dispose();
+      t.line.material.dispose();
+      w.tracers.splice(i, 1);
+    } else {
+      t.line.material.opacity = Math.max(0, t.ttl / t.max);
+    }
+  }
+}
+
+function makeGroundPrompt(text) {
+  const el = $('overlayText');
+  return { el, text };
+}
+
+/* ------------------------------------------------------------------ */
+/* BATTLE ROYALE                                                       */
+/* ------------------------------------------------------------------ */
+function brHeight(x, z) {
+  return Math.sin(x * 0.05) * 2.2 + Math.cos(z * 0.055) * 1.8 + Math.sin((x + z) * 0.028) * 1.4 + Math.sin(x * 0.13 + z * 0.07) * 0.5;
+}
+
+function buildBattleRoyale() {
+  const g = newGroup();
+  const rng = mulberry32(hashStr(GAME.theme + ':' + GAME.slug) || 1337);
+  camera.fov = 68;
+  camera.updateProjectionMatrix();
+  camera.rotation.order = 'YXZ';
+  if (!camera.parent) scene.add(camera);
+
+  // Varied low-poly terrain with vertex colours.
+  const ground = buildTerrainMesh(230, 84, brHeight, (x, y, z, c) => {
+    const h = clamp((y + 5) / 10, 0, 1);
+    if (h < 0.3) c.setHex(0x7fa863);
+    else if (h < 0.52) c.setHex(0x4f8a4a);
+    else if (h < 0.72) c.setHex(0x6b7a4f);
+    else c.setHex(0x8a857c);
+    c.offsetHSL(0, 0, (rng() - 0.5) * 0.07);
+  });
+  g.add(ground);
+
+  // Clouds drifting overhead.
+  const clouds = [];
+  for (let i = 0; i < 11; i++) {
+    const c = RA.build(i % 3 === 0 ? 'rt_cloud_cluster' : 'rt_cloud_puff');
+    c.position.set((rng() - 0.5) * 230, 44 + rng() * 18, (rng() - 0.5) * 230);
+    c.scale.setScalar(1.6 + rng() * 2.4);
+    c.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+    g.add(c);
+    clouds.push(c);
+  }
+
+  // Instanced grass for a lush ground cover.
+  const grassGeo = new THREE.ConeGeometry(0.16, 0.8, 4);
+  grassGeo.translate(0, 0.4, 0);
+  const grass = new THREE.InstancedMesh(grassGeo, new THREE.MeshStandardMaterial({ color: 0x63b35a, roughness: 0.9, flatShading: true }), 720);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < 720; i++) {
+    const x = (rng() - 0.5) * 180;
+    const z = (rng() - 0.5) * 180;
+    dummy.position.set(x, brHeight(x, z), z);
+    dummy.rotation.set(0, rng() * TAU, 0);
+    dummy.scale.setScalar(0.65 + rng() * 1.15);
+    dummy.updateMatrix();
+    grass.setMatrixAt(i, dummy.matrix);
+  }
+  grass.instanceMatrix.needsUpdate = true;
+  g.add(grass);
+
+  const colliders = [];
+  const scatter = (assets, count, minR, maxR, sMin, sMax, collide) => {
+    for (let i = 0; i < count; i++) {
+      const a = rng() * TAU;
+      const r = minR + rng() * (maxR - minR);
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      if (Math.hypot(x, z) < 7) continue;
+      const mesh = RA.build(assets[Math.floor(rng() * assets.length)]);
+      const s = sMin + rng() * (sMax - sMin);
+      mesh.scale.setScalar(s);
+      mesh.position.set(x, brHeight(x, z), z);
+      mesh.rotation.y = rng() * TAU;
+      g.add(mesh);
+      if (collide) colliders.push({ x, z, r: collide * s });
+    }
+  };
+  scatter(['rt_pine_tree', 'rt_oak_tree', 'rt_birch_tree', 'rt_autumn_tree', 'rt_snowy_pine'], 52, 10, 98, 0.9, 1.5, 0.75);
+  scatter(['rt_rock_medium', 'rt_rock_large', 'rt_rock_small', 'rt_boulder_mossy'], 30, 8, 100, 0.9, 1.8, 0.9);
+  scatter(['rt_bush', 'rt_berry_bush', 'rt_fern', 'rt_mushroom_cluster'], 34, 6, 95, 0.9, 1.6, 0);
+
+  // Buildings and landmarks.
+  const buildings = [
+    [-30, -26, 'rt_house_small', 5.2], [30, -20, 'rt_cabin', 4.8], [-16, 36, 'rt_house_two_story', 5.8],
+    [38, 32, 'rt_tower_round', 3.4], [-46, 14, 'rt_warehouse', 5.6], [10, -48, 'rt_watchtower', 2.6],
+    [58, -6, 'rt_bunker', 3.6], [-8, -62, 'rt_house_small', 5.0],
+  ];
+  for (const [x, z, asset, radius] of buildings) {
+    const b = RA.build(asset);
+    b.position.set(x, brHeight(x, z), z);
+    b.rotation.y = rng() * TAU;
+    g.add(b);
+    colliders.push({ x, z, r: radius });
+  }
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * TAU + 0.4;
+    const x = Math.cos(a) * 62;
+    const z = Math.sin(a) * 62;
+    const wall = RA.build(i % 2 ? 'rt_fence_segment' : 'rt_wall_stone');
+    wall.position.set(x, brHeight(x, z), z);
+    wall.rotation.y = -a + Math.PI / 2;
+    g.add(wall);
+  }
+  for (const [x, z] of [[-18, 2], [22, 10], [-6, -30], [42, -40]]) {
+    const lamp = RA.build('rt_streetlight');
+    lamp.position.set(x, brHeight(x, z), z);
+    g.add(lamp);
+  }
+  for (const [x, z] of [[-22, -12], [16, 22]]) {
+    const fire = RA.build('rt_campfire');
+    fire.position.set(x, brHeight(x, z), z);
+    fire.scale.setScalar(1.1);
+    g.add(fire);
+  }
+
+  // Loot crates scattered across the island.
+  const loot = [];
+  const lootKinds = ['ammo', 'health', 'armor', 'ammo', 'weapon'];
+  for (let i = 0; i < 26; i++) {
+    const a = rng() * TAU;
+    const r = 9 + rng() * 88;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    const mesh = RA.build('rt_crate_loot');
+    mesh.position.set(x, brHeight(x, z), z);
+    mesh.rotation.y = rng() * TAU;
+    mesh.scale.setScalar(1.05);
+    g.add(mesh);
+    loot.push({ mesh, opened: false, kind: lootKinds[Math.floor(rng() * lootKinds.length)] });
+  }
+
+  // Player character + held weapon + first-person style viewmodel.
+  const player = new THREE.Group();
+  const hero = RA.build('rt_player_soldier');
+  hero.rotation.y = Math.PI;
+  player.add(hero);
+  const heldGun = RA.build('rt_assault_rifle');
+  heldGun.position.set(0.5, 1.02, 0.3);
+  heldGun.rotation.set(0.08, Math.PI / 2, 0.05);
+  heldGun.scale.setScalar(0.72);
+  player.add(heldGun);
+  player.position.set(0, brHeight(0, 0), 0);
+  g.add(player);
+
+  const vm = new THREE.Group();
+  const vmGun = RA.build('rt_assault_rifle');
+  vmGun.scale.setScalar(0.5);
+  vmGun.position.set(0.26, -0.22, -0.62);
+  vmGun.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+  vm.add(vmGun);
+  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe28a }));
+  muzzle.position.set(0.26, -0.19, -1.2);
+  muzzle.visible = false;
+  vm.add(muzzle);
+  camera.add(vm);
+
+  // Bots.
+  const botAssets = ['rt_bot_soldier', 'rt_bot_scout', 'rt_bot_soldier'];
+  const bots = [];
+  for (let i = 0; i < 15; i++) {
+    const a = (i / 15) * TAU + rng() * 0.4;
+    const r = 16 + rng() * 72;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    const mesh = RA.build(botAssets[i % botAssets.length]);
+    mesh.position.set(x, brHeight(x, z), z);
+    mesh.rotation.y = rng() * TAU;
+    g.add(mesh);
+    bots.push({
+      mesh,
+      name: i % 3 === 0 ? 'Scout' : 'Soldier',
+      hp: 100,
+      speed: 2.1 + rng() * 1.5,
+      shootCd: 1.2 + rng() * 2.2,
+      wanderT: rng() * 3,
+      dir: rng() * TAU,
+      phase: rng() * 6,
+    });
+  }
+
+  // Storm wall.
+  const stormWall = new THREE.Mesh(
+    new THREE.CylinderGeometry(1, 1, 96, 64, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x9d4edd, transparent: true, opacity: 0.17, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
+  );
+  stormWall.position.y = 32;
+  stormWall.renderOrder = 3;
+  g.add(stormWall);
+  const stormTop = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.008, 1.008, 1.4, 64, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xe9d5ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
+  );
+  stormTop.position.y = 56;
+  g.add(stormTop);
+
+  world = {
+    group: g,
+    rng,
+    clouds,
+    colliders,
+    loot,
+    bots,
+    particles: [],
+    tracers: [],
+    player,
+    heldGun,
+    vm,
+    muzzle,
+    pos: new THREE.Vector3(0, brHeight(0, 0), 0),
+    yaw: 0,
+    pitch: 0.08,
+    vy: 0,
+    onGround: true,
+    health: 100,
+    armor: 50,
+    ammo: 30,
+    reserve: 120,
+    damage: 34,
+    fireCd: 0,
+    reload: 0,
+    muzzleT: 0,
+    recoil: 0,
+    killCount: 0,
+    toast: '',
+    toastT: 0,
+    hudT: 0,
+    stormTick: 0,
+    storm: { radius: 95, minRadius: 13, center: { x: 0, z: 0 }, shrinkStart: 20, shrinkRate: 0.95 },
+    stormWall,
+    stormTop,
+  };
+  camera.position.set(0, brHeight(0, 0) + 4, 7);
+  camera.lookAt(0, brHeight(0, 0) + 1.4, 0);
+  updateBRHud();
+  drawBRMinimap();
+}
+
+function brToast(w, text) {
+  w.toast = text;
+  w.toastT = 2.2;
+}
+
+function applyBRDamage(w, dmg) {
+  if (w.armor > 0) {
+    const absorbed = Math.min(w.armor, dmg * 0.55);
+    w.armor -= absorbed;
+    dmg -= absorbed;
+  }
+  w.health -= dmg;
+}
+
+function startBRReload(w) {
+  if (w.reload > 0 || w.reserve <= 0 || w.ammo >= 30) return;
+  w.reload = 1.05;
+  brToast(w, 'Reloading…');
+  sfx(300, 0.08, 'sine', 0.03, 220);
+}
+
+function openBRLoot(w, crate) {
+  crate.opened = true;
+  const p = crate.mesh.position;
+  spawnBurst(w, p.x, p.y + 0.6, p.z, 0xffd166, 14, 5);
+  sfx(760, 0.12, 'triangle', 0.05, 1120);
+  state.score += 25;
+  if (crate.kind === 'ammo') { w.reserve += 45; brToast(w, '+45 ammo'); }
+  else if (crate.kind === 'health') { w.health = Math.min(100, w.health + 35); brToast(w, '+35 health'); }
+  else if (crate.kind === 'armor') { w.armor = Math.min(100, w.armor + 35); brToast(w, '+35 armor'); }
+  else { w.damage = Math.min(60, w.damage + 6); w.reserve += 30; brToast(w, 'Weapon upgraded! +30 ammo'); }
+  w.group.remove(crate.mesh);
+  w.loot = w.loot.filter((l) => l !== crate);
+}
+
+function killBRBot(w, bot) {
+  const p = bot.mesh.position;
+  spawnBurst(w, p.x, p.y + 1.0, p.z, 0xff5d5d, 16, 5.5);
+  spawnBurst(w, p.x, p.y + 1.0, p.z, 0xffd166, 8, 3.5);
+  w.group.remove(bot.mesh);
+  const idx = w.bots.indexOf(bot);
+  if (idx >= 0) w.bots.splice(idx, 1);
+  w.killCount += 1;
+  state.score += 150;
+  brToast(w, `Eliminated ${bot.name}! (${w.bots.length} left)`);
+  sfx(780, 0.14, 'triangle', 0.055, 1180);
+}
+
+function updateBRHud() {
+  const w = world;
+  if (!w || state.genre !== 'battle-royale') return;
+  const stats = $('gameStats');
+  if (stats) {
+    const hp = Math.max(0, Math.ceil(w.health));
+    const armor = Math.max(0, Math.ceil(w.armor));
+    const storm = w.storm;
+    const d = Math.hypot(w.pos.x - storm.center.x, w.pos.z - storm.center.z);
+    const inStorm = d > storm.radius;
+    stats.innerHTML =
+      `<div class="stat-row"><span class="stat-label">Health</span><div class="stat-bar"><div class="stat-fill hp" style="width:${hp}%"></div></div><span class="stat-val">${hp}</span></div>` +
+      `<div class="stat-row"><span class="stat-label">Armor</span><div class="stat-bar"><div class="stat-fill armor" style="width:${armor}%"></div></div><span class="stat-val">${armor}</span></div>` +
+      `<div class="stat-chips"><span class="stat-chip">🔫 ${w.ammo}/${w.reserve}</span><span class="stat-chip">💀 ${w.killCount} kills</span><span class="stat-chip">👥 ${w.bots.length + 1} alive</span><span class="stat-chip" style="${inStorm ? 'color:#fca5a5;border-color:#ef4444' : ''}">${inStorm ? '⚠ In the storm!' : '🟣 Zone ' + Math.round(storm.radius) + 'm'}</span></div>` +
+      (w.toastT > 0 ? `<div class="stat-chips"><span class="stat-chip" style="border-color:#7ee787;color:#7ee787">${w.toast}</span></div>` : '');
+  }
+  const alive = w.bots.length + 1;
+  setHud(state.score, 'Score', `💀 Kills: ${w.killCount} · 👥 Alive: ${alive}\n🔫 Ammo: ${w.ammo}/${w.reserve} · 🛡 ${Math.max(0, Math.ceil(w.armor))}`);
+}
+
+function drawBRMinimap() {
+  const cv = $('minimap');
+  const w = world;
+  if (!cv || !w || state.genre !== 'battle-royale') return;
+  const ctx = cv.getContext('2d');
+  const size = cv.width;
+  const scale = size / 230;
+  const cx = size / 2;
+  const cy = size / 2;
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = 'rgba(10, 24, 18, 0.86)';
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const p = (i / 4) * size;
+    ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(size, p); ctx.stroke();
+  }
+  const st = w.storm;
+  ctx.beginPath();
+  ctx.arc(cx + st.center.x * scale, cy + st.center.z * scale, st.radius * scale, 0, TAU);
+  ctx.fillStyle = 'rgba(157, 78, 221, 0.16)';
+  ctx.fill();
+  ctx.strokeStyle = '#c084fc';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  for (const l of w.loot) {
+    ctx.fillStyle = '#ffd166';
+    ctx.fillRect(cx + l.mesh.position.x * scale - 1.5, cy + l.mesh.position.z * scale - 1.5, 3, 3);
+  }
+  for (const b of w.bots) {
+    ctx.beginPath();
+    ctx.arc(cx + b.mesh.position.x * scale, cy + b.mesh.position.z * scale, 2.6, 0, TAU);
+    ctx.fillStyle = '#ff5d5d';
+    ctx.fill();
+  }
+  const px = cx + w.pos.x * scale;
+  const py = cy + w.pos.z * scale;
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(-w.yaw);
+  ctx.beginPath();
+  ctx.moveTo(0, -7);
+  ctx.lineTo(4.5, 5.5);
+  ctx.lineTo(0, 3);
+  ctx.lineTo(-4.5, 5.5);
+  ctx.closePath();
+  ctx.fillStyle = '#7ee787';
+  ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = 'bold 10px system-ui, sans-serif';
+  ctx.fillText('N', cx - 3, 12);
+}
+
+function updateBattleRoyale(dt) {
+  const w = world;
+  if (!w) return;
+  w.fireCd = Math.max(0, w.fireCd - dt);
+  w.muzzleT = Math.max(0, w.muzzleT - dt);
+  w.toastT = Math.max(0, w.toastT - dt);
+  w.recoil = Math.max(0, w.recoil - dt * 0.5);
+  if (w.muzzle) w.muzzle.visible = w.muzzleT > 0;
+  if (w.vm) {
+    w.vm.position.z = w.recoil * 0.6;
+    w.vm.rotation.x = w.recoil * 0.8;
+  }
+  if (w.reload > 0) {
+    w.reload -= dt;
+    if (w.reload <= 0) {
+      const need = Math.min(30 - w.ammo, w.reserve);
+      w.ammo += need;
+      w.reserve -= need;
+      sfx(520, 0.1, 'sine', 0.03, 720);
+    }
+  }
+
+  // Mouse / touch look.
+  const locked = document.pointerLockElement === canvas;
+  const sens = locked ? 0.0022 : 0.004;
+  w.yaw -= input.lookDX * sens;
+  w.pitch = clamp(w.pitch - input.lookDY * sens, -0.75, 0.95);
+  input.lookDX = 0;
+  input.lookDY = 0;
+
+  // Movement.
+  const mv = moveInput();
+  const forward = new THREE.Vector3(-Math.sin(w.yaw), 0, -Math.cos(w.yaw));
+  const right = new THREE.Vector3(Math.cos(w.yaw), 0, -Math.sin(w.yaw));
+  const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const speed = sprint ? 11.2 : 7.2;
+  const move = new THREE.Vector3().addScaledVector(right, mv.x).addScaledVector(forward, mv.y);
+  if (move.lengthSq() > 1) move.normalize();
+  w.pos.addScaledVector(move, speed * dt);
+  w.pos.x = clamp(w.pos.x, -108, 108);
+  w.pos.z = clamp(w.pos.z, -108, 108);
+  for (const c of w.colliders) {
+    const dx = w.pos.x - c.x;
+    const dz = w.pos.z - c.z;
+    const d = Math.hypot(dx, dz);
+    if (d < c.r && d > 0.001) {
+      w.pos.x = c.x + (dx / d) * c.r;
+      w.pos.z = c.z + (dz / d) * c.r;
+    }
+  }
+  const groundY = brHeight(w.pos.x, w.pos.z);
+  if (consume('jump') && w.onGround) {
+    w.vy = 8.4;
+    w.onGround = false;
+    sfx(340, 0.1, 'sine', 0.035, 540);
+  }
+  w.vy -= 24 * dt;
+  w.pos.y += w.vy * dt;
+  if (w.pos.y <= groundY) {
+    w.pos.y = groundY;
+    w.vy = 0;
+    w.onGround = true;
+  } else {
+    w.onGround = false;
+  }
+
+  // Storm shrink.
+  const st = w.storm;
+  st.radius = Math.max(st.minRadius, 95 - Math.max(0, state.time - st.shrinkStart) * st.shrinkRate);
+  const distCenter = Math.hypot(w.pos.x - st.center.x, w.pos.z - st.center.z);
+  const inStorm = distCenter > st.radius;
+  if (inStorm) {
+    applyBRDamage(w, 9 * dt);
+    w.stormTick += dt;
+    if (w.stormTick > 0.55) {
+      w.stormTick = 0;
+      sfx(85, 0.16, 'sawtooth', 0.025, 60);
+    }
+    if (w.health <= 0) {
+      $('stormVignette')?.classList.add('hidden');
+      lose(`The storm consumed you. Kills: ${w.killCount} · Alive: ${w.bots.length + 1}`);
+      return;
+    }
+  }
+  $('stormVignette')?.classList.toggle('hidden', !inStorm);
+  const pulse = 0.15 + Math.sin(state.time * 3) * 0.05;
+  w.stormWall.scale.set(st.radius, 1, st.radius);
+  w.stormWall.position.set(st.center.x, 32, st.center.z);
+  w.stormWall.material.opacity = pulse;
+  w.stormTop.scale.set(st.radius, 1, st.radius);
+  w.stormTop.position.set(st.center.x, 56, st.center.z);
+
+  // Player + camera.
+  w.player.position.copy(w.pos);
+  w.player.rotation.y = w.yaw + Math.PI;
+  const camDist = 6.4;
+  const camHeight = 2.7 + w.pitch * 2.4;
+  const desired = new THREE.Vector3(w.pos.x - forward.x * camDist, w.pos.y + camHeight, w.pos.z - forward.z * camDist);
+  desired.y = Math.max(desired.y, brHeight(desired.x, desired.z) + 0.9);
+  camera.position.lerp(desired, 1 - Math.exp(-dt * 12));
+  const lookAt = new THREE.Vector3(w.pos.x + forward.x * 8, w.pos.y + 1.55 + w.pitch * 4.5, w.pos.z + forward.z * 8);
+  camera.lookAt(lookAt);
+  if (w.vm) {
+    w.vm.position.y = Math.sin(state.time * 7) * 0.007;
+    w.vm.rotation.z = Math.sin(state.time * 3.5) * 0.01;
+  }
+
+  // Clouds drift.
+  for (const c of w.clouds) {
+    c.position.x += dt * 0.7;
+    if (c.position.x > 125) c.position.x = -125;
+  }
+
+  // Loot interaction.
+  let nearLoot = null;
+  for (const l of w.loot) {
+    const d = Math.hypot(w.pos.x - l.mesh.position.x, w.pos.z - l.mesh.position.z);
+    if (d < 2.6) {
+      nearLoot = l;
+      l.mesh.rotation.y += dt * 1.6;
+      break;
+    }
+  }
+  let actionPressed = consume('action');
+  if (nearLoot && (actionPressed || keys.has('KeyE'))) {
+    openBRLoot(w, nearLoot);
+    actionPressed = false;
+  }
+
+  // Shooting.
+  const wantShoot = input.fire || keys.has('Space') || actionPressed;
+  if (wantShoot && w.fireCd <= 0 && w.reload <= 0) {
+    if (w.ammo <= 0) {
+      startBRReload(w);
+    } else {
+      w.ammo -= 1;
+      w.fireCd = 0.12;
+      w.muzzleT = 0.06;
+      w.recoil = Math.min(0.16, w.recoil + 0.05);
+      sfx(170, 0.07, 'square', 0.045, 85);
+      const rayOrigin = camera.position.clone();
+      const rayDir = new THREE.Vector3();
+      camera.getWorldDirection(rayDir);
+      let hitBot = null;
+      let hitT = 110;
+      for (const b of w.bots) {
+        const ox = b.mesh.position.x - rayOrigin.x;
+        const oy = b.mesh.position.y + 1.05 - rayOrigin.y;
+        const oz = b.mesh.position.z - rayOrigin.z;
+        const t = ox * rayDir.x + oy * rayDir.y + oz * rayDir.z;
+        if (t < 1.5 || t > hitT) continue;
+        const cx = ox - rayDir.x * t;
+        const cy = oy - rayDir.y * t;
+        const cz = oz - rayDir.z * t;
+        if (Math.hypot(cx, cy, cz) < 1.0) {
+          hitT = t;
+          hitBot = b;
+        }
+      }
+      const end = rayOrigin.clone().addScaledVector(rayDir, hitBot ? hitT : 95);
+      const muzzleWorld = new THREE.Vector3(w.pos.x + forward.x * 0.9 + right.x * 0.3, w.pos.y + 1.55, w.pos.z + forward.z * 0.9 + right.z * 0.3);
+      addTracer(w, muzzleWorld, end, 0xffe28a);
+      if (hitBot) {
+        hitBot.hp -= w.damage;
+        spawnBurst(w, hitBot.mesh.position.x, hitBot.mesh.position.y + 1.1, hitBot.mesh.position.z, 0xff5d5d, 8, 4.2);
+        sfx(240, 0.05, 'triangle', 0.04);
+        if (hitBot.hp <= 0) killBRBot(w, hitBot);
+      }
+      if (w.ammo <= 0 && w.reserve > 0) startBRReload(w);
+    }
+  }
+
+  // Bots AI.
+  for (let i = w.bots.length - 1; i >= 0; i--) {
+    const b = w.bots[i];
+    const bp = b.mesh.position;
+    const dx = w.pos.x - bp.x;
+    const dz = w.pos.z - bp.z;
+    const dist = Math.hypot(dx, dz);
+    const toCx = st.center.x - bp.x;
+    const toCz = st.center.z - bp.z;
+    const centerDist = Math.hypot(toCx, toCz);
+    let vx = 0;
+    let vz = 0;
+    if (centerDist > st.radius * 0.82 && centerDist > 0.01) {
+      vx = toCx / centerDist;
+      vz = toCz / centerDist;
+    } else if (dist < 44 && dist > 4.2) {
+      vx = dx / dist;
+      vz = dz / dist;
+    } else {
+      b.wanderT -= dt;
+      if (b.wanderT <= 0) {
+        b.wanderT = rand(2, 5);
+        b.dir = rand(0, TAU);
+      }
+      vx = Math.cos(b.dir) * 0.55;
+      vz = Math.sin(b.dir) * 0.55;
+    }
+    const nx = bp.x + vx * b.speed * dt;
+    const nz = bp.z + vz * b.speed * dt;
+    if (Math.hypot(nx - st.center.x, nz - st.center.z) < st.radius + 2) {
+      bp.x = clamp(nx, -108, 108);
+      bp.z = clamp(nz, -108, 108);
+    }
+    for (const c of w.colliders) {
+      const cdx = bp.x - c.x;
+      const cdz = bp.z - c.z;
+      const cd = Math.hypot(cdx, cdz);
+      if (cd < c.r && cd > 0.001) {
+        bp.x = c.x + (cdx / cd) * c.r;
+        bp.z = c.z + (cdz / cd) * c.r;
+      }
+    }
+    bp.y = brHeight(bp.x, bp.z) + Math.abs(Math.sin(state.time * 5 + b.phase)) * 0.06;
+    b.mesh.rotation.y = Math.atan2(dx, dz);
+    b.shootCd -= dt;
+    if (dist < 46 && dist > 3 && b.shootCd <= 0) {
+      b.shootCd = rand(1.2, 2.4);
+      const from = new THREE.Vector3(bp.x, bp.y + 1.45, bp.z);
+      const to = new THREE.Vector3(w.pos.x, w.pos.y + 1.15, w.pos.z);
+      addTracer(w, from, to, 0xff7b7b);
+      sfx(120, 0.05, 'square', 0.018, 70);
+      if (Math.random() < 0.5) {
+        applyBRDamage(w, 4 + Math.random() * 5);
+        sfx(200, 0.04, 'triangle', 0.03);
+        if (w.health <= 0) {
+          $('stormVignette')?.classList.add('hidden');
+          lose(`Eliminated by a ${b.name}. Kills: ${w.killCount} · Alive: ${w.bots.length + 1}`);
+          return;
+        }
+      }
+    }
+    if (Math.hypot(bp.x - st.center.x, bp.z - st.center.z) > st.radius) {
+      b.hp -= 9 * dt;
+      if (b.hp <= 0) killBRBot(w, b);
+    }
+  }
+
+  updateBursts(w, dt);
+  updateTracers(w, dt);
+
+  if (w.bots.length === 0) {
+    state.score += 500 + Math.max(0, Math.ceil(w.health)) * 2;
+    win(`Victory Royale! You are the last one standing with ${w.killCount} eliminations.`);
+    return;
+  }
+  w.hudT -= dt;
+  if (w.hudT <= 0) {
+    w.hudT = 0.12;
+    updateBRHud();
+    drawBRMinimap();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* SURVIVAL                                                            */
+/* ------------------------------------------------------------------ */
+function survivalHeight(x, z) {
+  return Math.sin(x * 0.07) * 1.3 + Math.cos(z * 0.08) * 1.1 + Math.sin((x - z) * 0.035) * 0.9;
+}
+
+const SV_BUILDS = [
+  { id: 'campfire', name: 'Campfire', icon: '🔥', cost: { wood: 5, stone: 2 }, asset: 'rt_campfire', key: '1' },
+  { id: 'wall', name: 'Wood Wall', icon: '🧱', cost: { wood: 4, stone: 0 }, asset: 'rt_wall_wood', key: '2' },
+  { id: 'spikes', name: 'Spike Trap', icon: '⚔️', cost: { wood: 3, stone: 3 }, asset: 'rt_fence_gate', key: '3' },
+  { id: 'tent', name: 'Shelter', icon: '⛺', cost: { wood: 8, stone: 4 }, asset: 'rt_tent', key: '4' },
+];
+
+function buildSurvival() {
+  const g = newGroup();
+  const rng = mulberry32(hashStr('survival:' + GAME.theme + ':' + GAME.slug) || 4242);
+  camera.fov = 66;
+  camera.updateProjectionMatrix();
+  camera.rotation.order = 'YXZ';
+  if (!camera.parent) scene.add(camera);
+
+  const ground = buildTerrainMesh(150, 64, survivalHeight, (x, y, z, c) => {
+    const h = clamp((y + 3) / 6, 0, 1);
+    if (h < 0.35) c.setHex(0x7aa85e);
+    else if (h < 0.65) c.setHex(0x4f8a4a);
+    else c.setHex(0x6f7a50);
+    c.offsetHSL(0, 0, (rng() - 0.5) * 0.06);
+  });
+  g.add(ground);
+
+  // Small animated pond.
+  const pond = RA.build('rt_water_plane');
+  pond.position.set(22, survivalHeight(22, -18) - 0.4, -18);
+  pond.scale.set(4.5, 1, 4.5);
+  g.add(pond);
+
+  const clouds = [];
+  for (let i = 0; i < 8; i++) {
+    const c = RA.build(i % 3 === 0 ? 'rt_cloud_cluster' : 'rt_cloud_puff');
+    c.position.set((rng() - 0.5) * 160, 36 + rng() * 14, (rng() - 0.5) * 160);
+    c.scale.setScalar(1.4 + rng() * 2.0);
+    c.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+    g.add(c);
+    clouds.push(c);
+  }
+
+  const grassGeo = new THREE.ConeGeometry(0.15, 0.75, 4);
+  grassGeo.translate(0, 0.37, 0);
+  const grass = new THREE.InstancedMesh(grassGeo, new THREE.MeshStandardMaterial({ color: 0x63b35a, roughness: 0.9, flatShading: true }), 520);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < 520; i++) {
+    const x = (rng() - 0.5) * 130;
+    const z = (rng() - 0.5) * 130;
+    dummy.position.set(x, survivalHeight(x, z), z);
+    dummy.rotation.set(0, rng() * TAU, 0);
+    dummy.scale.setScalar(0.6 + rng() * 1.1);
+    dummy.updateMatrix();
+    grass.setMatrixAt(i, dummy.matrix);
+  }
+  grass.instanceMatrix.needsUpdate = true;
+  g.add(grass);
+
+  // Gatherable resource nodes.
+  const nodes = [];
+  const addNode = (asset, kind, x, z, scale = 1) => {
+    const mesh = RA.build(asset);
+    mesh.scale.setScalar(scale);
+    mesh.position.set(x, survivalHeight(x, z), z);
+    mesh.rotation.y = rng() * TAU;
+    g.add(mesh);
+    nodes.push({ mesh, kind, hp: kind === 'food' ? 2 : 3, maxHp: kind === 'food' ? 2 : 3, active: true, respawn: 0, x, z, baseY: mesh.position.y, scale });
+  };
+  for (let i = 0; i < 46; i++) {
+    const a = rng() * TAU;
+    const r = 9 + rng() * 48;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    if (Math.hypot(x, z) < 8 || Math.hypot(x - 22, z + 18) < 8) continue;
+    addNode(['rt_pine_tree', 'rt_oak_tree', 'rt_birch_tree', 'rt_autumn_tree'][i % 4], 'wood', x, z, 0.95 + rng() * 0.55);
+  }
+  for (let i = 0; i < 22; i++) {
+    const a = rng() * TAU;
+    const r = 8 + rng() * 48;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    if (Math.hypot(x, z) < 7) continue;
+    addNode(i % 3 === 0 ? 'rt_rock_large' : 'rt_rock_medium', 'stone', x, z, 0.9 + rng() * 0.7);
+  }
+  for (let i = 0; i < 14; i++) {
+    const a = rng() * TAU;
+    const r = 7 + rng() * 38;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    if (Math.hypot(x, z) < 5) continue;
+    addNode('rt_berry_bush', 'food', x, z, 1.1 + rng() * 0.4);
+  }
+
+  // Spawn campfire.
+  const spawnFire = RA.build('rt_campfire');
+  spawnFire.position.set(3, survivalHeight(3, 3), 3);
+  g.add(spawnFire);
+
+  // Player.
+  const player = new THREE.Group();
+  const hero = RA.build('rt_player_hero');
+  hero.rotation.y = Math.PI;
+  player.add(hero);
+  const tool = RA.build('rt_axe');
+  tool.position.set(0.5, 1.0, 0.28);
+  tool.rotation.set(0.4, Math.PI / 2, 0.3);
+  tool.scale.setScalar(0.85);
+  player.add(tool);
+  player.position.set(0, survivalHeight(0, 0), 0);
+  g.add(player);
+
+  // Build bar (click/tap to build).
+  const bar = $('buildBar');
+  if (bar) {
+    bar.innerHTML = SV_BUILDS.map((b, i) => `<button class="build-btn" type="button" data-build="${i}"><span>${b.icon} ${b.name}</span><small>${b.cost.wood ? '🪵' + b.cost.wood + ' ' : ''}${b.cost.stone ? '🪨' + b.cost.stone : ''} · ${b.key}</small></button>`).join('') +
+      `<button class="build-btn" type="button" data-build="eat"><span>🍖 Eat</span><small>Q · restores hunger</small></button>`;
+    bar.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        const idx = btn.dataset.build;
+        if (idx === 'eat') { eatSurvival(); return; }
+        tryBuildSurvival(Number(idx));
+      });
+    });
+  }
+
+  world = {
+    group: g,
+    rng,
+    clouds,
+    pond,
+    nodes,
+    structures: [],
+    particles: [],
+    tracers: [],
+    zombies: [],
+    player,
+    tool,
+    pos: new THREE.Vector3(0, survivalHeight(0, 0), 0),
+    yaw: 0,
+    pitch: 0.1,
+    vy: 0,
+    onGround: true,
+    health: 100,
+    hunger: 100,
+    wood: 8,
+    stone: 4,
+    food: 1,
+    kills: 0,
+    selectedBuild: 0,
+    attackCd: 0,
+    swingT: 0,
+    spawnT: 4,
+    toast: '',
+    toastT: 0,
+    hudT: 0,
+    nightFactor: 0,
+    dayTime: 0,
+    dayLength: 96,
+    night: false,
+    nightCount: 0,
+    campfires: [spawnFire],
+    spawnFire,
+  };
+  camera.position.set(0, survivalHeight(0, 0) + 4, 7);
+  camera.lookAt(0, survivalHeight(0, 0) + 1.4, 0);
+  updateSVHud();
+}
+
+function svToast(text) {
+  if (!world) return;
+  world.toast = text;
+  world.toastT = 2.4;
+}
+
+function eatSurvival() {
+  const w = world;
+  if (!w) return;
+  if (w.food <= 0) { svToast('No food! Gather berries from bushes.'); sfx(160, 0.1, 'square', 0.03); return; }
+  if (w.hunger >= 99) { svToast('Not hungry right now.'); return; }
+  w.food -= 1;
+  w.hunger = Math.min(100, w.hunger + 38);
+  w.health = Math.min(100, w.health + 6);
+  sfx(520, 0.1, 'sine', 0.04, 700);
+  svToast('Ate some food (+hunger)');
+  updateSVHud();
+}
+
+function canAfford(w, build) {
+  return w.wood >= build.cost.wood && w.stone >= build.cost.stone;
+}
+
+function tryBuildSurvival(index) {
+  const w = world;
+  if (!w || state.over || !state.running) return;
+  const build = SV_BUILDS[index];
+  if (!build) return;
+  w.selectedBuild = index;
+  if (!canAfford(w, build)) {
+    svToast(`Need ${build.cost.wood} wood + ${build.cost.stone} stone for ${build.name}.`);
+    sfx(140, 0.12, 'square', 0.03);
+    return;
+  }
+  w.wood -= build.cost.wood;
+  w.stone -= build.cost.stone;
+  const forward = new THREE.Vector3(-Math.sin(w.yaw), 0, -Math.cos(w.yaw));
+  const x = w.pos.x + forward.x * 2.8;
+  const z = w.pos.z + forward.z * 2.8;
+  const y = survivalHeight(x, z);
+  const mesh = RA.build(build.asset);
+  mesh.position.set(x, y, z);
+  mesh.rotation.y = w.yaw + Math.PI;
+  w.group.add(mesh);
+  const entry = { mesh, kind: build.id, x, z, r: build.id === 'tent' ? 2.2 : build.id === 'wall' ? 1.6 : 0.8, hp: 100, trapCd: 0 };
+  w.structures.push(entry);
+  if (build.id === 'campfire') w.campfires.push(mesh);
+  state.score += 30;
+  spawnBurst(w, x, y + 0.6, z, 0xd9b382, 10, 3.5);
+  sfx(420, 0.12, 'triangle', 0.045, 620);
+  svToast(`Built ${build.name}!`);
+  updateSVHud();
+}
+
+function updateSVHud() {
+  const w = world;
+  if (!w || state.genre !== 'survival') return;
+  const stats = $('gameStats');
+  if (stats) {
+    const hp = Math.max(0, Math.ceil(w.health));
+    const hunger = Math.max(0, Math.ceil(w.hunger));
+    const day = Math.floor(state.time / w.dayLength) + 1;
+    const phase = w.night ? '🌙 Night' : '☀️ Day';
+    stats.innerHTML =
+      `<div class="stat-row"><span class="stat-label">Health</span><div class="stat-bar"><div class="stat-fill hp" style="width:${hp}%"></div></div><span class="stat-val">${hp}</span></div>` +
+      `<div class="stat-row"><span class="stat-label">Hunger</span><div class="stat-bar"><div class="stat-fill hunger" style="width:${hunger}%"></div></div><span class="stat-val">${hunger}</span></div>` +
+      `<div class="stat-chips"><span class="stat-chip">🪵 Wood ${w.wood}</span><span class="stat-chip">🪨 Stone ${w.stone}</span><span class="stat-chip">🍖 Food ${w.food}</span><span class="stat-chip">${phase} · Day ${day}/3</span><span class="stat-chip">💀 ${w.kills}</span></div>` +
+      (w.toastT > 0 ? `<div class="stat-chips"><span class="stat-chip" style="border-color:#7ee787;color:#7ee787">${w.toast}</span></div>` : '');
+  }
+  setHud(state.score, 'Score', `🪵 ${w.wood} · 🪨 ${w.stone} · 🍖 ${w.food}\n${w.night ? '🌙 Night' : '☀️ Day'} ${Math.floor(state.time / w.dayLength) + 1}/3 · 💀 ${w.kills}`);
+  const bar = $('buildBar');
+  if (bar) {
+    const buttons = bar.querySelectorAll('button[data-build]');
+    buttons.forEach((btn) => {
+      const idx = btn.dataset.build;
+      if (idx === 'eat') { btn.classList.toggle('active', w.food > 0 && w.hunger < 85); return; }
+      btn.classList.toggle('active', Number(idx) === w.selectedBuild);
+    });
+  }
+}
+
+function svApplyDamage(w, dmg) {
+  w.health -= dmg;
+  if (w.health <= 0) {
+    lose(`You didn't survive the night. Days survived: ${Math.floor(state.time / w.dayLength) + 1} · Kills: ${w.kills}`);
+    return true;
+  }
+  return false;
+}
+
+function spawnZombie(w) {
+  const a = rand(0, TAU);
+  const r = rand(18, 30);
+  const x = w.pos.x + Math.cos(a) * r;
+  const z = w.pos.z + Math.sin(a) * r;
+  const mesh = RA.build('rt_enemy_zombie');
+  mesh.position.set(x, survivalHeight(x, z), z);
+  mesh.scale.setScalar(rand(0.95, 1.15));
+  w.group.add(mesh);
+  w.zombies.push({ mesh, hp: 3 + Math.floor(w.nightCount / 2), speed: rand(1.9, 2.8) + w.nightCount * 0.12, attackCd: 0, phase: rand(0, 6) });
+}
+
+function updateSurvival(dt) {
+  const w = world;
+  if (!w) return;
+  w.attackCd = Math.max(0, w.attackCd - dt);
+  w.swingT = Math.max(0, w.swingT - dt);
+  w.toastT = Math.max(0, w.toastT - dt);
+
+  // Day/night cycle.
+  const t = state.time % w.dayLength;
+  const frac = t / w.dayLength;
+  let nightFactor;
+  if (frac < 0.5) nightFactor = 0;
+  else if (frac < 0.6) nightFactor = (frac - 0.5) / 0.1;
+  else if (frac < 0.94) nightFactor = 1;
+  else nightFactor = 1 - (frac - 0.94) / 0.06;
+  const dusk = clamp(1 - Math.abs(frac - 0.56) / 0.12, 0, 1);
+  w.nightFactor = nightFactor;
+  const wasNight = w.night;
+  w.night = nightFactor > 0.5;
+  if (w.night && !wasNight) {
+    w.nightCount += 1;
+    sfx(90, 0.5, 'sawtooth', 0.04, 55);
+    svToast(`Night ${w.nightCount} falls… zombies are coming!`);
+  } else if (!w.night && wasNight) {
+    svToast('Dawn breaks — you survived the night!');
+    sfx(660, 0.25, 'triangle', 0.04, 880);
+  }
+  const dayColors = { sky: new THREE.Color(palette.sky), fog: new THREE.Color(palette.fog), sun: new THREE.Color(palette.sun) };
+  const nightSky = new THREE.Color(0x0a1024);
+  const nightFog = new THREE.Color(0x0d1428);
+  const nightSun = new THREE.Color(0x8fa8ff);
+  const skyMix = dayColors.sky.clone().lerp(nightSky, nightFactor);
+  const fogMix = dayColors.fog.clone().lerp(nightFog, nightFactor);
+  scene.background.copy(skyMix);
+  scene.fog.color.copy(fogMix);
+  scene.fog.near = 20;
+  scene.fog.far = 110 - nightFactor * 30;
+  sun.color.copy(dayColors.sun.clone().lerp(nightSun, nightFactor));
+  sun.intensity = 2.2 * (1 - nightFactor) + 0.35;
+  hemi.intensity = 0.85 * (1 - nightFactor) + 0.25;
+  if (skyDome?.material?.uniforms) {
+    skyDome.material.uniforms.topColor.value.copy(skyMix).offsetHSL(0, 0.05, 0.1);
+    skyDome.material.uniforms.bottomColor.value.copy(fogMix);
+    skyDome.material.uniforms.horizonColor.value.copy(fogMix).lerp(new THREE.Color(0xff9a6b), dusk * 0.45);
+  }
+  const sunAngle = frac * TAU - Math.PI / 2;
+  sun.position.set(Math.cos(sunAngle) * 55, Math.max(4, Math.sin(sunAngle) * 55 + 12), 18);
+  sun.target.position.set(w.pos.x, 0, w.pos.z);
+
+  // Look.
+  const locked = document.pointerLockElement === canvas;
+  const sens = locked ? 0.0022 : 0.004;
+  w.yaw -= input.lookDX * sens;
+  w.pitch = clamp(w.pitch - input.lookDY * sens, -0.6, 0.85);
+  input.lookDX = 0;
+  input.lookDY = 0;
+
+  // Movement.
+  const mv = moveInput();
+  const forward = new THREE.Vector3(-Math.sin(w.yaw), 0, -Math.cos(w.yaw));
+  const right = new THREE.Vector3(Math.cos(w.yaw), 0, -Math.sin(w.yaw));
+  const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const speed = sprint ? 9.2 : 6.4;
+  const move = new THREE.Vector3().addScaledVector(right, mv.x).addScaledVector(forward, mv.y);
+  if (move.lengthSq() > 1) move.normalize();
+  w.pos.addScaledVector(move, speed * dt);
+  w.pos.x = clamp(w.pos.x, -68, 68);
+  w.pos.z = clamp(w.pos.z, -68, 68);
+  for (const s of w.structures) {
+    if (s.kind === 'campfire' || s.kind === 'spikes') continue;
+    const dx = w.pos.x - s.x;
+    const dz = w.pos.z - s.z;
+    const d = Math.hypot(dx, dz);
+    if (d < s.r && d > 0.001) {
+      w.pos.x = s.x + (dx / d) * s.r;
+      w.pos.z = s.z + (dz / d) * s.r;
+    }
+  }
+  const groundY = survivalHeight(w.pos.x, w.pos.z);
+  if (consume('jump') && w.onGround) {
+    w.vy = 8.0;
+    w.onGround = false;
+    sfx(340, 0.1, 'sine', 0.035, 520);
+  }
+  w.vy -= 24 * dt;
+  w.pos.y += w.vy * dt;
+  if (w.pos.y <= groundY) {
+    w.pos.y = groundY;
+    w.vy = 0;
+    w.onGround = true;
+  } else {
+    w.onGround = false;
+  }
+
+  // Hunger + campfire warmth/healing.
+  w.hunger = Math.max(0, w.hunger - dt * 0.65);
+  if (w.hunger <= 0) {
+    if (svApplyDamage(w, dt * 5)) return;
+  }
+  let nearFire = false;
+  for (const fire of w.campfires) {
+    if (!fire) continue;
+    const d = Math.hypot(w.pos.x - fire.position.x, w.pos.z - fire.position.z);
+    if (d < 6) nearFire = true;
+    const light = fire.userData?.light || fire.children?.find?.((c) => c.isPointLight);
+    if (light) light.intensity = (10 + Math.sin(state.time * 9 + fire.position.x) * 3) * (0.6 + nightFactor * 0.9);
+  }
+  if (nearFire && w.health < 100) w.health = Math.min(100, w.health + dt * 3.2);
+
+  // Keyboard build shortcuts.
+  if (keys.has('KeyB') && w.attackCd <= 0) {
+    w.attackCd = 0.4;
+    tryBuildSurvival(w.selectedBuild);
+  }
+  if (keys.has('KeyQ') && w.attackCd <= 0) {
+    w.attackCd = 0.4;
+    eatSurvival();
+  }
+  for (let i = 0; i < 4; i++) {
+    if (keys.has(`Digit${i + 1}`)) {
+      w.selectedBuild = i;
+      updateSVHud();
+    }
+  }
+
+  // Player + camera.
+  w.player.position.copy(w.pos);
+  w.player.rotation.y = w.yaw + Math.PI;
+  if (w.tool) {
+    w.tool.rotation.x = 0.4 - Math.sin(Math.min(1, w.swingT / 0.25) * Math.PI) * 1.1;
+  }
+  const camDist = 6.0;
+  const camHeight = 2.6 + w.pitch * 2.2;
+  const desired = new THREE.Vector3(w.pos.x - forward.x * camDist, w.pos.y + camHeight, w.pos.z - forward.z * camDist);
+  desired.y = Math.max(desired.y, survivalHeight(desired.x, desired.z) + 0.8);
+  camera.position.lerp(desired, 1 - Math.exp(-dt * 12));
+  camera.lookAt(w.pos.x + forward.x * 8, w.pos.y + 1.4 + w.pitch * 4, w.pos.z + forward.z * 8);
+
+  // Animate water + clouds + nodes.
+  if (w.pond) {
+    w.pond.position.y = survivalHeight(22, -18) - 0.35 + Math.sin(state.time * 1.6) * 0.06;
+    w.pond.rotation.y = Math.sin(state.time * 0.4) * 0.05;
+  }
+  for (const c of w.clouds) {
+    c.position.x += dt * 0.6;
+    if (c.position.x > 95) c.position.x = -95;
+  }
+  for (const n of w.nodes) {
+    if (!n.active) {
+      n.respawn -= dt;
+      if (n.respawn <= 0) {
+        n.active = true;
+        n.hp = n.maxHp;
+        n.mesh.visible = true;
+        n.mesh.scale.setScalar(n.scale);
+        n.mesh.rotation.z = 0;
+      }
+    }
+  }
+
+  // Gather / attack (E/F/action).
+  const actionPressed = consume('action');
+  if (actionPressed && w.attackCd <= 0) {
+    w.attackCd = 0.38;
+    w.swingT = 0.25;
+    sfx(260, 0.06, 'triangle', 0.03, 160);
+    let node = null;
+    let bestD = 3.4;
+    for (const n of w.nodes) {
+      if (!n.active) continue;
+      const d = Math.hypot(w.pos.x - n.x, w.pos.z - n.z);
+      if (d < bestD) { bestD = d; node = n; }
+    }
+    if (node) {
+      node.hp -= 1;
+      const nx = node.x, nz = node.z;
+      const ny = survivalHeight(nx, nz) + 1.0;
+      spawnBurst(w, nx, ny, nz, node.kind === 'wood' ? 0xb08a5a : node.kind === 'stone' ? 0x9a978c : 0xd9364a, 7, 3.2);
+      sfx(node.kind === 'wood' ? 190 : node.kind === 'stone' ? 120 : 420, 0.08, 'square', 0.04, 90);
+      if (node.hp <= 0) {
+        node.active = false;
+        node.respawn = 45;
+        node.mesh.visible = false;
+        if (node.kind === 'wood') { w.wood += 3; svToast('+3 wood'); state.score += 15; }
+        else if (node.kind === 'stone') { w.stone += 3; svToast('+3 stone'); state.score += 15; }
+        else { w.food += 2; svToast('+2 food'); state.score += 10; }
+        spawnBurst(w, nx, ny, nz, 0x7ee787, 10, 4);
+      }
+    } else {
+      // Melee attack nearest zombie in front.
+      let target = null;
+      let bestD = 3.2;
+      for (const z of w.zombies) {
+        const dx = z.mesh.position.x - w.pos.x;
+        const dz = z.mesh.position.z - w.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < bestD) { bestD = d; target = z; }
+      }
+      if (target) {
+        target.hp -= 1;
+        spawnBurst(w, target.mesh.position.x, target.mesh.position.y + 1.0, target.mesh.position.z, 0x7ee787, 8, 3.6);
+        sfx(220, 0.06, 'square', 0.04, 110);
+        if (target.hp <= 0) {
+          spawnBurst(w, target.mesh.position.x, target.mesh.position.y + 1.0, target.mesh.position.z, 0xff5d5d, 12, 4.5);
+          w.group.remove(target.mesh);
+          const idx = w.zombies.indexOf(target);
+          if (idx >= 0) w.zombies.splice(idx, 1);
+          w.kills += 1;
+          state.score += 50;
+          svToast('Zombie down! +50');
+          sfx(760, 0.12, 'triangle', 0.05, 1050);
+        }
+      }
+    }
+  }
+
+  // Spike traps damage zombies.
+  for (const s of w.structures) {
+    if (s.kind !== 'spikes') continue;
+    s.trapCd = Math.max(0, (s.trapCd || 0) - dt);
+    if (s.trapCd > 0) continue;
+    for (const z of [...w.zombies]) {
+      if (Math.hypot(z.mesh.position.x - s.x, z.mesh.position.z - s.z) < 1.8) {
+        z.hp -= 1;
+        s.trapCd = 0.5;
+        spawnBurst(w, z.mesh.position.x, z.mesh.position.y + 0.8, z.mesh.position.z, 0xffd166, 5, 3);
+        if (z.hp <= 0) {
+          w.group.remove(z.mesh);
+          const idx = w.zombies.indexOf(z);
+          if (idx >= 0) w.zombies.splice(idx, 1);
+          w.kills += 1;
+          state.score += 50;
+        }
+        break;
+      }
+    }
+  }
+
+  // Zombies at night.
+  if (w.night) {
+    w.spawnT -= dt;
+    const maxZombies = 6 + w.nightCount * 2;
+    if (w.spawnT <= 0 && w.zombies.length < maxZombies) {
+      w.spawnT = Math.max(1.4, 4.2 - w.nightCount * 0.5);
+      spawnZombie(w);
+    }
+  }
+  for (let i = w.zombies.length - 1; i >= 0; i--) {
+    const z = w.zombies[i];
+    const zp = z.mesh.position;
+    const dx = w.pos.x - zp.x;
+    const dz = w.pos.z - zp.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.01) {
+      const sp = z.speed * (w.night ? 1 : 0.7);
+      zp.x += (dx / dist) * sp * dt;
+      zp.z += (dz / dist) * sp * dt;
+    }
+    for (const s of w.structures) {
+      if (s.kind !== 'wall' && s.kind !== 'tent') continue;
+      const cdx = zp.x - s.x;
+      const cdz = zp.z - s.z;
+      const cd = Math.hypot(cdx, cdz);
+      if (cd < s.r && cd > 0.001) {
+        zp.x = s.x + (cdx / cd) * s.r;
+        zp.z = s.z + (cdz / cd) * s.r;
+      }
+    }
+    zp.y = survivalHeight(zp.x, zp.z) + Math.abs(Math.sin(state.time * 5 + z.phase)) * 0.08;
+    z.mesh.rotation.y = Math.atan2(dx, dz);
+    z.attackCd = Math.max(0, z.attackCd - dt);
+    if (dist < 1.7 && z.attackCd <= 0) {
+      z.attackCd = 1.1;
+      spawnBurst(w, w.pos.x, w.pos.y + 1.1, w.pos.z, 0xff5d5d, 6, 3);
+      sfx(150, 0.1, 'sawtooth', 0.04, 80);
+      if (svApplyDamage(w, 11 + w.nightCount)) return;
+    }
+    if (!w.night) {
+      z.hp -= dt * 2.5;
+      if (z.hp <= 0) {
+        spawnBurst(w, zp.x, zp.y + 1, zp.z, 0xffa64d, 8, 3);
+        w.group.remove(z.mesh);
+        w.zombies.splice(i, 1);
+      }
+    }
+  }
+
+  updateBursts(w, dt);
+  updateTracers(w, dt);
+
+  // Win after surviving 3 nights.
+  if (state.time >= w.dayLength * 3) {
+    state.score += 600 + w.kills * 25 + w.wood * 2 + w.stone * 2;
+    win(`You survived 3 nights! Kills: ${w.kills} · Wood ${w.wood} · Stone ${w.stone}`);
+    return;
+  }
+  w.hudT -= dt;
+  if (w.hudT <= 0) {
+    w.hudT = 0.15;
+    updateSVHud();
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Boot / loop                                                         */
 /* ------------------------------------------------------------------ */
 const BUILDERS = {
+  'battle-royale': { build: buildBattleRoyale, update: updateBattleRoyale },
+  survival: { build: buildSurvival, update: updateSurvival },
   runner: { build: buildRunner, update: updateRunner },
   platformer: { build: buildPlatformer, update: updatePlatformer },
   fps: { build: buildFPS, update: updateFPS },
@@ -1661,8 +3018,8 @@ function restart() {
   for (const k of Object.keys(press)) press[k] = false;
   genreImpl.build();
   hideOverlay();
-  if (state.genre === 'fps') {
-    canvas.requestPointerLock?.();
+  if (['fps', 'battle-royale'].includes(state.genre)) {
+    if (!touchActive) canvas.requestPointerLock?.();
   }
   sfx(520, 0.08, 'sine', 0.035, 760);
 }
@@ -1684,8 +3041,14 @@ let dragX = 0;
 let dragY = 0;
 canvas.addEventListener('pointerdown', (ev) => {
   unlockAudio();
-  if (state.genre === 'fps' && state.running) {
-    if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
+  const lookGenre = ['fps', 'battle-royale', 'survival'].includes(state.genre);
+  const lockGenre = state.genre === 'fps' || state.genre === 'battle-royale';
+  if (lookGenre && state.running) {
+    if (ev.pointerType === 'mouse' && lockGenre && document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
+    if (ev.pointerType === 'mouse' && ev.button === 0) {
+      if (state.genre === 'survival') press.action = true;
+      else input.fire = true;
+    }
     dragId = ev.pointerId;
     dragX = ev.clientX;
     dragY = ev.clientY;
@@ -1696,7 +3059,7 @@ canvas.addEventListener('pointerdown', (ev) => {
   }
 });
 canvas.addEventListener('pointermove', (ev) => {
-  if (state.genre !== 'fps' || !state.running) return;
+  if (!['fps', 'battle-royale', 'survival'].includes(state.genre) || !state.running) return;
   if (document.pointerLockElement === canvas) return;
   if (dragId === ev.pointerId) {
     input.lookDX += ev.clientX - dragX;
@@ -1707,9 +3070,11 @@ canvas.addEventListener('pointermove', (ev) => {
 });
 const endDrag = (ev) => {
   if (dragId === ev.pointerId) dragId = null;
+  if (ev.pointerType === 'mouse') input.fire = false;
 };
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
+window.addEventListener('mouseup', () => { input.fire = false; });
 document.addEventListener('mousemove', (ev) => {
   if (document.pointerLockElement === canvas) {
     input.lookDX += ev.movementX || 0;

@@ -14,7 +14,8 @@ Chat UI + CLI, tool-calling loop, memory wiki, skills, documents, images, speech
 - **Max AI system prompt** — calm/professional identity, user ki language me reply (Hinglish included), concise answer-first style, memory-first workflow, todo plans, safety rules (no secrets, no credential harvesting, no offensive security against third parties, no platform abuse, confirm risky actions) plus authorized security testing locked to `SECURITY_ALLOWED_TARGETS`.
 - **67 built-in tools** — bash, file tools, ZIP delivery, robust web search/news/images/fetch, generic HTTP, memory wiki, todos, images, TTS, documents (PDF/DOCX/XLSX/MD), PDF text extraction, skills, GitHub, async background subagents + named profiles, Render deploy (`deploy_service`, `deploy_site`), automations/scheduling, built-in static/SPA website hosting (`host_site`, `list_sites`, `delete_site`), **3D Game Studio** (`create_3d_game`, `search_game_assets`, `download_game_asset`, `list_3d_games`, `generate_game_asset`), and 8 scope-locked authorized security tools.
 - **Built-in hosting** — Max AI kisi bhi website/app ko bana kar turant publicly host kar sakta hai. Sites `sites/<slug>/` me store hote hain (metadata `data/sites.json`), public URL `https://<host>/sites/<slug>/`, SPA fallback, ZIP download, secret-file blocking, 25MB limit, optional GitHub sync. Dashboard me **Sites** section se Open/Preview/Copy/Delete.
-- **3D Game Studio** — `create_3d_game` ek complete playable Three.js game scaffold karta hai (`runner`, `platformer`, `fps`, `arena`, `maze`, `tower-defense`, `sandbox`) with keyboard + touch controls, HUD/score, restart, win/lose ya endless loop, lighting/shadows, procedural textures aur locally vendored Three.js (offline, no CDN). Real CC0 assets Poly Haven se `search_game_assets` + `download_game_asset` se `sites/<slug>/assets/` me aate hain; `GET /api/game-assets?q=` cached proxy + curated fallback deta hai. Dashboard me **3D Game** section: interactive Three.js hero viewport, template gallery, My 3D Games (Play/Preview/Copy/Delete) aur CC0 asset library. Playbook: `skills/3d-game-design/SKILL.md`.
+- **3D Game Studio (v2, 300 assets)** — `create_3d_game` ek complete, polished playable Three.js game scaffold karta hai: genres **`battle-royale`** (hilly terrain, loot crates, bots, shrinking storm, minimap, weapon viewmodel, tracers) aur **`survival`** (day/night, gathering, crafting/building, hunger, campfire, night zombies, 3-night win) ke saath `runner`, `platformer`, `fps`, `arena`, `maze`, `tower-defense`, `sandbox`. Har game me keyboard + mouse + touch controls, HUD/score, restart, win/lose ya endless loop, lighting/shadows, fog/sky dome, ACES tone mapping, particles, procedural textures, locally vendored Three.js aur **116 offline procedural runtime assets** (`public/game-assets/runtime-assets.js`, site me `assets/runtime-assets.js`) hote hain — no CDN.
+- **Game Asset Library (300 entries)** — `src/game-assets.js` me 164 Poly Haven CC0 models/textures + 116 procedural Three.js builders + 10 UI sprites + 10 sound cues. `search_game_assets` / `get_game_asset` / `bundle_game_assets` / `download_game_asset` catalog + Max AI proxy use karte hain. Endpoints: `GET /api/game-assets?q=&type=&category=&limit=` (count = 300, categories), `GET /api/game-assets/thumb/:id` (Poly Haven thumbnail proxy + disk cache `data/asset-cache/thumbs/`, short timeout, local SVG fallback), `GET /api/game-assets/file/:id` (proxy + disk cache `data/asset-cache/files/`, `?url=` public HTTPS only). Dashboard me **3D Game** section: interactive Three.js hero, 8 templates (Battle Royale + Survival included), My 3D Games with genre, aur searchable/filterable asset library with proxy thumbnails. Standalone asset gallery + live Three.js preview: `/game-assets/` (`public/game-assets/index.html`). Playbook: `skills/3d-game-design/SKILL.md`.
 - **Full dashboard UI** — sidebar/top nav sections: **Chat, Files, Sites, 3D Game, Web, Automations, Memory, Skills, Subagents, Settings** (mobile par collapsible drawer + bottom nav). Files section me grid cards, search, preview/download/delete aur rich preview modal: images (`<img>`), PDF (`<iframe>`), video/audio with Range, HTML/websites sandboxed iframe, markdown renderer, code/text, ZIP entry list (via `/api/files/<name>/meta`). Chat ke generated file cards bhi same preview modal kholte hain.
 - **Runtime settings** — `GET/PATCH /api/settings` safe non-secret settings `data/settings.json` me persist karta hai (`autoApprove`, `securityAllowedTargets`, `webSearchProvider`, `modelOverride`, `agentName`). Secret API keys kabhi expose ya accept nahi hote; settings request time par config/tools/provider me apply hote hain (restart ki zaroorat nahi).
 - **Memory wiki UI + API** — `GET/POST /api/memory`, `GET/PUT/DELETE /api/memory/<name>` (safe `.md` names, path traversal blocked). Dashboard me pages list, markdown editor, live preview, create/delete.
@@ -119,9 +120,11 @@ GROK_MODEL=grok-4
 | `create_document` | Valid PDF / DOCX / XLSX / MD file `generated/` me banao | ❌ |
 | `read_pdf` | Workspace PDF se text extract karo | ❌ |
 | `extract_text` | PDF ya text/markdown/JSON file se text nikalo | ❌ |
-| `create_3d_game` | Complete playable Three.js game `sites/<slug>/` me scaffold + publish karo, live URL return | ❌ |
+| `create_3d_game` | Complete playable Three.js game (`battle-royale`, `survival`, runner, platformer, fps, arena, maze, tower-defense, sandbox) `sites/<slug>/` me scaffold + publish karo, live URL return | ❌ |
 | `search_game_assets` | Poly Haven CC0 models/textures search (timeout + curated fallback) | ❌ |
 | `download_game_asset` | CC0 asset ko game site ke `assets/` me safely download karo (public HTTPS only, 20MB limit) | ❌ |
+| `get_game_asset` | Ek asset ki full details ya 300-asset catalog summary (count, categories, featured) | ❌ |
+| `bundle_game_assets` | Selected assets ko game site me bundle karo (`assets/runtime-assets.js` + `assets/bundle.json`) | ❌ |
 | `list_3d_games` | Hosted 3D games (`kind: game`) list karo | ❌ |
 | `generate_game_asset` | Gemini image se game texture/sprite banao aur site assets me save karo | ❌ |
 | `list_skills` | `./skills` ke available skills list karo | ❌ |
@@ -189,7 +192,9 @@ docker run --rm -p 3000:3000 --env-file .env -e HOST=0.0.0.0 max-ai
 - `GET/PATCH /api/settings` — non-secret runtime settings persisted in `data/settings.json`
 - `GET/POST /api/memory`, `GET/PUT/DELETE /api/memory/<name>` — memory wiki pages
 - `GET /api/skills`, `GET /api/skills/<name>` — skills list + SKILL.md content
-- `GET /api/game-assets?q=&type=&limit=` — Poly Haven CC0 asset search proxy (cached + curated fallback)
+- `GET /api/game-assets?q=&type=&category=&limit=` — 300-asset catalog search (Poly Haven CC0 + procedural builders + UI/sounds), `count`/`total` = 300, includes categories
+- `GET /api/game-assets/thumb/:id` — proxy + disk-cached Poly Haven thumbnail with short timeout and local SVG fallback (procedural assets always local SVG)
+- `GET /api/game-assets/file/:id?url=&kind=` — proxy + disk-cached asset file (public HTTPS only, SSRF guard, size limit); procedural ids return a runtime builder descriptor
 - `GET/POST /api/subagents`, `DELETE /api/subagents/<name>` — subagent profiles
 - `GET /api/subagents/jobs`, `GET /api/subagents/jobs/:id`, `POST /api/subagents/jobs`, `POST /api/subagents/jobs/:id/stop`, `POST /api/subagents/jobs/:id/message`, `GET /api/subagents/events` — async subagent jobs + SSE completion events
 - UI me chat tool results ke neeche downloadable file cards + topbar **Files** panel.
@@ -362,6 +367,8 @@ src/hosting.js         # built-in static/SPA hosting store, serving resolver, ZI
 src/wiki.js            # memory wiki + skills browser helpers
 src/sessions.js        # JSON session store
 src/tools/             # tool registry + implementations (files.js = ZIP delivery, hosting.js = host_site/list_sites/delete_site, deploy.js = deploy_service/deploy_site, game.js = 3D Game Studio, game-templates.js = game scaffolding, automations.js, subagents.js, security.js)
+src/game-assets.js     # 300-entry game asset catalog, SVG thumbnails, proxy + disk-cache helpers
+public/game-assets/    # runtime-assets.js = 116 offline procedural Three.js asset builders
 templates/game/        # complete Three.js game runtime template (index.html, styles.css, runtime.js)
 public/vendor/         # vendored Three.js module (offline, no CDN)
 public/game-studio.js  # interactive Three.js Game Studio hero viewport

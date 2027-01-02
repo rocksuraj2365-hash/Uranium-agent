@@ -1,6 +1,7 @@
 // 3D Game Studio tools: scaffold playable Three.js games, search/download CC0 assets.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createHostingStore,
   resolvePublicBase,
@@ -10,6 +11,23 @@ import {
 import { assertPublicUrlResolved } from './net-guard.js';
 import { buildGameFiles, GAME_GENRES, GENRE_LABELS, GENRE_CONTROLS } from './game-templates.js';
 import { generateImage } from './image.js';
+import {
+  GAME_ASSET_CATALOG,
+  GAME_ASSET_COUNT,
+  POLYHAVEN_ASSETS,
+  RUNTIME_CATALOG,
+  getGameAsset,
+  searchCatalog,
+  listGameAssetCategories,
+  loadAssetFile,
+  loadAssetThumb,
+  getAssetCacheDir,
+  assetThumbSvg,
+} from '../game-assets.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const RUNTIME_ASSET_MODULE = path.join(REPO_ROOT, 'public', 'game-assets', 'runtime-assets.js');
 
 const fn = (name, description, properties = {}, required = []) => ({
   type: 'function',
@@ -19,30 +37,11 @@ const fn = (name, description, properties = {}, required = []) => ({
 export const MAX_GAME_ASSET_BYTES = 20 * 1024 * 1024;
 export const POLYHAVEN_TIMEOUT_MS = 4500;
 
-/** Curated CC0 Poly Haven assets used when the public API is unreachable or returns nothing. */
-export const CURATED_GAME_ASSETS = [
-  { id: 'rock_07', name: 'Rock 07', type: 'models', categories: ['rocks', 'nature'], tags: ['rock', 'stone', 'boulder'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/rock_07.png?width=320&height=320' },
-  { id: 'island_tree_02', name: 'Island Tree 02', type: 'models', categories: ['nature', 'trees'], tags: ['tree', 'island', 'palm'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/island_tree_02.png?width=320&height=320' },
-  { id: 'tree_small_02', name: 'Tree Small 02', type: 'models', categories: ['nature', 'trees'], tags: ['tree', 'forest', 'small'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/tree_small_02.png?width=320&height=320' },
-  { id: 'barrel_01', name: 'Barrel 01', type: 'models', categories: ['props', 'industrial'], tags: ['barrel', 'prop', 'metal'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/barrel_01.png?width=320&height=320' },
-  { id: 'wooden_crate_01', name: 'Wooden Crate 01', type: 'models', categories: ['props', 'wood'], tags: ['crate', 'box', 'wood'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/wooden_crate_01.png?width=320&height=320' },
-  { id: 'lantern_01', name: 'Lantern 01', type: 'models', categories: ['props', 'lighting'], tags: ['lantern', 'lamp', 'light'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/lantern_01.png?width=320&height=320' },
-  { id: 'potted_plant_04', name: 'Potted Plant 04', type: 'models', categories: ['props', 'plants'], tags: ['plant', 'pot', 'interior'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/potted_plant_04.png?width=320&height=320' },
-  { id: 'stone_fire_pit', name: 'Stone Fire Pit', type: 'models', categories: ['props', 'camp'], tags: ['fire', 'camp', 'stone'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/stone_fire_pit.png?width=320&height=320' },
-  { id: 'grass_medium_01', name: 'Grass Medium 01', type: 'textures', categories: ['nature', 'grass'], tags: ['grass', 'ground', 'terrain'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/grass_medium_01.png?width=320&height=320' },
-  { id: 'brown_mud_leaves_01', name: 'Brown Mud Leaves 01', type: 'textures', categories: ['nature', 'mud'], tags: ['mud', 'ground', 'forest'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/brown_mud_leaves_01.png?width=320&height=320' },
-  { id: 'rock_face_03', name: 'Rock Face 03', type: 'textures', categories: ['rock', 'cliff'], tags: ['rock', 'cliff', 'wall'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/rock_face_03.png?width=320&height=320' },
-  { id: 'forest_floor', name: 'Forest Floor', type: 'textures', categories: ['nature', 'forest'], tags: ['forest', 'ground', 'leaves'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/forest_floor.png?width=320&height=320' },
-  { id: 'brick_wall_001', name: 'Brick Wall 001', type: 'textures', categories: ['brick', 'wall'], tags: ['brick', 'wall', 'building'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/brick_wall_001.png?width=320&height=320' },
-  { id: 'metal_plate_02', name: 'Metal Plate 02', type: 'textures', categories: ['metal', 'industrial'], tags: ['metal', 'plate', 'sci-fi'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/metal_plate_02.png?width=320&height=320' },
-  { id: 'wood_planks_02', name: 'Wood Planks 02', type: 'textures', categories: ['wood', 'planks'], tags: ['wood', 'planks', 'floor'], thumbnail: 'https://cdn.polyhaven.com/asset_img/thumbs/wood_planks_02.png?width=320&height=320' },
-].map((a) => ({
-  ...a,
-  license: 'CC0',
-  source: 'polyhaven',
-  filesUrl: `https://api.polyhaven.com/files/${a.id}`,
-  pageUrl: `https://polyhaven.com/a/${a.id}`,
-}));
+/** Curated CC0 Poly Haven assets (kept exported for backwards compatibility). */
+export const CURATED_GAME_ASSETS = POLYHAVEN_ASSETS;
+
+/** Re-export the full 300-entry catalog for tooling/tests. */
+export { GAME_ASSET_CATALOG, GAME_ASSET_COUNT, getGameAsset };
 
 const assetCache = new Map();
 const ASSET_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -57,6 +56,7 @@ function normalizeAsset(id, raw, type) {
     categories,
     tags,
     thumbnail: raw?.thumbnail_url || raw?.thumbnail || `https://cdn.polyhaven.com/asset_img/thumbs/${id}.png?width=320&height=320`,
+    thumbnailProxy: `/api/game-assets/thumb/${encodeURIComponent(id)}`,
     license: 'CC0',
     source: 'polyhaven',
     filesUrl: `https://api.polyhaven.com/files/${id}`,
@@ -93,33 +93,54 @@ async function fetchPolyHavenType(type, fetchImpl) {
 }
 
 /**
- * Search Poly Haven CC0 assets with timeout and curated fallback.
- * @returns {Promise<{assets:object[], query:string, type:string, source:string, count:number}>}
+ * Search the 300-entry Max AI game asset catalog (Poly Haven CC0 + procedural
+ * runtime builders + UI sprites + sounds). Optionally merges live Poly Haven
+ * results (short timeout) and always falls back to the local catalog.
+ * @returns {Promise<{assets:object[], query:string, type:string, source:string, count:number, total:number, matched:number}>}
  */
-export async function searchGameAssets({ query = '', type = 'models', limit = 12, fetchImpl = globalThis.fetch } = {}) {
-  const wanted = ['models', 'textures'].includes(type) ? type : type === 'both' ? 'both' : 'models';
-  const types = wanted === 'both' ? ['models', 'textures'] : [wanted];
-  const max = Math.max(1, Math.min(48, Number(limit) || 12));
+export async function searchGameAssets({ query = '', type = 'models', category = '', limit = 12, offset = 0, fetchImpl = globalThis.fetch, live = true } = {}) {
+  const rawType = String(type || 'models').toLowerCase();
+  const wanted = ['models', 'textures', 'ui', 'sounds'].includes(rawType)
+    ? rawType
+    : ['both', 'all'].includes(rawType) ? 'both' : 'models';
+  const max = Math.max(1, Math.min(400, Number(limit) || 12));
   const q = String(query || '').trim();
-  let source = 'polyhaven';
-  let pool = [];
-  try {
-    const results = await Promise.all(types.map((t) => fetchPolyHavenType(t, fetchImpl)));
-    pool = results.flat();
-  } catch {
-    source = 'fallback';
-    pool = CURATED_GAME_ASSETS.filter((a) => wanted === 'both' || a.type === wanted);
-  }
-  let filtered = filterAssets(pool, q).slice(0, max);
-  if (!filtered.length && source === 'polyhaven' && q) {
-    // Unknown query on live API: fall back to curated list only if it has a match.
-    const fallback = filterAssets(CURATED_GAME_ASSETS.filter((a) => wanted === 'both' || a.type === wanted), q).slice(0, max);
-    if (fallback.length) {
-      filtered = fallback;
+  const cat = String(category || '').trim();
+  const catalog = searchCatalog({ query: q, type: wanted, category: cat, limit: max, offset });
+  let assets = catalog.assets;
+  let source = 'catalog';
+
+  // Live Poly Haven enrichment (never required; short timeout, catalog is the source of truth).
+  if (live && !cat && q && typeof fetchImpl === 'function' && (wanted === 'both' || wanted === 'models' || wanted === 'textures')) {
+    try {
+      const types = wanted === 'both' ? ['models', 'textures'] : [wanted];
+      const lists = await Promise.all(types.map((t) => fetchPolyHavenType(t, fetchImpl)));
+      const liveFiltered = filterAssets(lists.flat(), q);
+      if (liveFiltered.length) {
+        const seen = new Set(assets.map((a) => a.id));
+        const extra = liveFiltered
+          .filter((a) => !seen.has(a.id))
+          .map((a) => ({ ...a, thumbnailProxy: `/api/game-assets/thumb/${encodeURIComponent(a.id)}?ph=1` }));
+        assets = [...extra.slice(0, Math.min(4, max)), ...assets].slice(0, max);
+        source = 'polyhaven';
+      } else if (!assets.length) {
+        source = 'catalog';
+      }
+    } catch {
       source = 'fallback';
     }
   }
-  return { assets: filtered, query: q, type: wanted, source, count: filtered.length };
+  return {
+    assets,
+    query: q,
+    type: wanted,
+    category: cat || null,
+    source,
+    count: assets.length,
+    matched: catalog.matched,
+    total: GAME_ASSET_COUNT,
+    catalogCount: GAME_ASSET_COUNT,
+  };
 }
 
 function safeAssetFilename(name, fallback = 'asset') {
@@ -225,11 +246,11 @@ async function downloadToSite({ slug, url, filename, config, fetchImpl, store, e
 export const GAME_TOOL_DEFINITIONS = [
   fn(
     'create_3d_game',
-    'Build and publish a COMPLETE playable 3D Three.js game to the built-in hosting platform (sites/<slug>/) and return its live URL. Scaffolds index.html, styles.css, game.js and a locally vendored Three.js (no CDN, works offline). Includes keyboard + touch controls, HUD/score, restart, real lighting/shadows, procedural textures, win/lose or endless loop. Genres: runner, platformer, fps, arena, maze, tower-defense, sandbox. Use this whenever the user asks for a 3D game — never just return code snippets.',
+    'Build and publish a COMPLETE, polished 3D Three.js game to the built-in hosting platform (sites/<slug>/) and return its live URL. Scaffolds index.html, styles.css, game.js, assets/runtime-assets.js (116 offline procedural mesh builders) and locally vendored Three.js (no CDN, works offline). Full games include rich multi-part low-poly worlds, sky/fog/ACES tone mapping, shadows, particles, keyboard + mouse + touch controls, HUD/minimap, restart, win/lose or endless loop. Genres: battle-royale, survival, runner, platformer, fps, arena, maze, tower-defense, sandbox. Use this whenever the user asks for a 3D game — never output a bare cube demo or code snippets.',
     {
       title: { type: 'string', description: 'Game title, e.g. "Neon Runner".' },
       slug: { type: 'string', description: 'Optional URL slug (2-48 lowercase letters, numbers, hyphens). Auto-generated from title when omitted.' },
-      genre: { type: 'string', enum: GAME_GENRES, description: 'Game genre: runner | platformer | fps | arena | maze | tower-defense | sandbox.' },
+      genre: { type: 'string', enum: GAME_GENRES, description: 'Game genre: battle-royale | survival | runner | platformer | fps | arena | maze | tower-defense | sandbox.' },
       theme: { type: 'string', description: 'Visual theme, e.g. neon, forest, desert, space, ocean, volcano, candy.' },
       features: {
         type: 'array',
@@ -239,30 +260,48 @@ export const GAME_TOOL_DEFINITIONS = [
       assets: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Optional CC0 asset ids (from search_game_assets) to record in the game manifest. Use download_game_asset after creation to add files under assets/.',
+        description: 'Optional asset ids (from search_game_assets / get_game_asset, e.g. "rt_pine_tree" or "ph_model_rock_07") to record in the manifest and bundle. Procedural rt_* assets always work offline via assets/runtime-assets.js; Poly Haven assets can be added with download_game_asset.',
       },
     },
     ['title', 'genre']
   ),
   fn(
     'search_game_assets',
-    'Search free CC0 3D models and textures on Poly Haven (public API, no key). Returns id, name, categories, tags, thumbnail, page and file URLs. Falls back to a curated CC0 asset list if the API is unavailable.',
+    'Search the 300-asset Max AI game library: Poly Haven CC0 models/textures, 116 offline procedural Three.js builders (trees, rocks, crates, weapons, vehicles, buildings, characters, pickups), UI sprites and sounds. Returns id, name, type, categories, tags, thumbnail, thumbnailProxy, license, source and runtimeBuilder. Works even when the Poly Haven API is unreachable (local catalog fallback).',
     {
       query: { type: 'string', description: 'Search words, e.g. "rock", "tree", "brick", "metal".' },
-      type: { type: 'string', enum: ['models', 'textures', 'both'], description: 'Asset type (default models).' },
-      limit: { type: 'integer', description: 'Max results (1-48, default 12).' },
+      type: { type: 'string', enum: ['models', 'textures', 'ui', 'sounds', 'both', 'all'], description: 'Asset type (default models).' },
+      category: { type: 'string', description: 'Optional category filter: nature, props, buildings, vehicles, weapons, pickups, characters, environments, ui-sprites, sounds, terrain, rock, wood, metal...' },
+      limit: { type: 'integer', description: 'Max results (1-300, default 12).' },
     },
     ['query']
   ),
   fn(
     'download_game_asset',
-    'Download a CC0 asset (Poly Haven asset_id or direct public HTTPS url) into an existing hosted game site at sites/<slug>/assets/. Enforces public HTTPS only, SSRF/private-network blocking, timeout and 20MB size limit.',
+    'Download/bundle an asset into an existing hosted game site at sites/<slug>/assets/. Supports catalog ids (ph_model_rock_07 or raw Poly Haven id rock_07) via the Max AI proxy + disk cache, procedural rt_* assets (copies runtime-assets.js and writes a descriptor), or a direct public HTTPS url. Enforces HTTPS only, SSRF/private-network blocking, timeout and size limits.',
     {
       slug: { type: 'string', description: 'Existing site slug (create the game first with create_3d_game).' },
-      asset_id: { type: 'string', description: 'Poly Haven asset id from search_game_assets, e.g. "rock_07".' },
+      asset_id: { type: 'string', description: 'Catalog asset id from search_game_assets, e.g. "rt_pine_tree", "ph_model_rock_07" or raw Poly Haven id "rock_07".' },
       url: { type: 'string', description: 'Direct public HTTPS file URL (alternative to asset_id).' },
       filename: { type: 'string', description: 'Optional output filename inside assets/.' },
       kind: { type: 'string', enum: ['auto', 'model', 'texture'], description: 'Preferred file kind for Poly Haven assets.' },
+    },
+    ['slug']
+  ),
+  fn(
+    'get_game_asset',
+    'Get full details for one catalog asset by id (including runtimeBuilder for procedural assets, thumbnail proxy URL, license, tags). Omit id to get the catalog summary: total count, categories and featured procedural assets.',
+    {
+      id: { type: 'string', description: 'Asset id, e.g. "rt_pine_tree" or "ph_model_rock_07".' },
+    },
+    []
+  ),
+  fn(
+    'bundle_game_assets',
+    'Bundle selected catalog assets into an existing game site: copies the offline runtime-assets.js module into sites/<slug>/assets/ and writes assets/bundle.json with resolved metadata for the chosen ids. Use before customizing game.js.',
+    {
+      slug: { type: 'string', description: 'Existing game site slug.' },
+      asset_ids: { type: 'array', items: { type: 'string' }, description: 'Catalog asset ids to bundle, e.g. ["rt_pine_tree", "rt_rock_medium", "rt_crate_loot"].' },
     },
     ['slug']
   ),
@@ -325,7 +364,9 @@ export function createGameHandlers({ config, fetchImpl = globalThis.fetch }) {
         size: site.size,
         controls: GENRE_CONTROLS[genre],
         playable: true,
-        note: `Complete playable 3D ${GENRE_LABELS[genre]} published (${site.fileCount} files, ${Math.round(site.size / 1024)}KB). Live at ${url} — open it in a browser. Three.js is vendored locally so it works offline. Re-run create_3d_game or host_site with the same slug to update.`,
+        assetLibrary: GAME_ASSET_COUNT,
+        runtimeAssets: RUNTIME_CATALOG.length,
+        note: `Complete playable 3D ${GENRE_LABELS[genre]} published (${site.fileCount} files, ${Math.round(site.size / 1024)}KB). Live at ${url} — open it in a browser. Three.js + 116 procedural runtime assets are bundled locally so it works offline. Re-run create_3d_game or host_site with the same slug to update.`,
       };
     },
 
@@ -333,37 +374,194 @@ export function createGameHandlers({ config, fetchImpl = globalThis.fetch }) {
       const result = await searchGameAssets({
         query: args.query || '',
         type: args.type || 'models',
+        category: args.category || '',
         limit: args.limit || 12,
         fetchImpl,
       });
       return {
         ...result,
+        categories: listGameAssetCategories().slice(0, 24),
         note: result.source === 'fallback'
-          ? 'Poly Haven API unavailable — showing curated built-in CC0 assets.'
-          : 'Live Poly Haven CC0 assets. Use download_game_asset with an id to add files to a game site.',
+          ? `Poly Haven live API unavailable — showing the local ${GAME_ASSET_COUNT}-asset catalog (Poly Haven CC0 + offline procedural builders).`
+          : `Showing ${result.assets.length} of ${GAME_ASSET_COUNT} assets (${result.source}). Use download_game_asset / bundle_game_assets with an id to add assets to a game site.`,
       };
     },
 
     async download_game_asset(args = {}) {
       const slug = validateSlug(args.slug);
-      let url = args.url ? String(args.url) : '';
-      let assetId = args.asset_id ? String(args.asset_id).trim() : '';
-      let filename = args.filename || '';
-      if (!url) {
+      const siteDir = store.siteDir(slug);
+      store.getSite(slug);
+      const assetId = args.asset_id ? String(args.asset_id).trim() : '';
+      const explicitUrl = args.url ? String(args.url) : '';
+      let filename = args.filename ? String(args.filename) : '';
+      const asset = assetId ? getGameAsset(assetId) : null;
+      const publicBaseUrl = publicBase();
+
+      // Procedural runtime asset: copy the offline module + write a descriptor.
+      if (!explicitUrl && asset && asset.source === 'max-procedural') {
+        const relModule = 'assets/runtime-assets.js';
+        const absModule = path.resolve(siteDir, relModule);
+        if (!absModule.startsWith(siteDir + path.sep)) throw new Error('Unsafe asset path.');
+        fs.mkdirSync(path.dirname(absModule), { recursive: true });
+        fs.copyFileSync(RUNTIME_ASSET_MODULE, absModule);
+        const rel = normalizeSitePath(`assets/${safeAssetFilename(asset.id)}.asset.json`);
+        const abs = path.resolve(siteDir, rel);
+        if (!abs.startsWith(siteDir + path.sep)) throw new Error('Unsafe asset path.');
+        const descriptor = {
+          id: asset.id,
+          name: asset.name,
+          type: 'procedural',
+          runtimeBuilder: asset.runtimeBuilder,
+          runtimeModule: './runtime-assets.js',
+          build: `import { createRuntimeAssets } from './assets/runtime-assets.js'; const RA = createRuntimeAssets(THREE); scene.add(RA.build('${asset.id}'));`,
+          license: asset.license,
+          source: asset.source,
+        };
+        fs.writeFileSync(abs, JSON.stringify(descriptor, null, 2));
+        return {
+          ok: true,
+          slug,
+          assetId: asset.id,
+          path: rel,
+          runtimeModule: relModule,
+          runtimeBuilder: asset.runtimeBuilder,
+          procedural: true,
+          size: fs.statSync(abs).size,
+          url: `${publicBaseUrl}/sites/${slug}/${rel}`,
+          license: asset.license,
+          source: 'procedural',
+          note: `Procedural asset ready offline. Use createRuntimeAssets(THREE).build('${asset.id}') from assets/runtime-assets.js.`,
+        };
+      }
+
+      let result;
+      if (!explicitUrl) {
         if (!assetId || !/^[a-zA-Z0-9_-]{1,80}$/.test(assetId)) {
           throw new Error('Provide a valid asset_id or a public HTTPS url.');
         }
-        const filesRes = await fetchImpl(`https://api.polyhaven.com/files/${encodeURIComponent(assetId)}`, {
-          headers: { Accept: 'application/json', 'User-Agent': 'max-ai-game-studio' },
-          signal: AbortSignal.timeout(POLYHAVEN_TIMEOUT_MS),
-        });
-        if (!filesRes.ok) throw new Error(`Poly Haven files API HTTP ${filesRes.status} for "${assetId}".`);
-        const filesJson = await filesRes.json();
-        const picked = pickFileFromPolyHaven(filesJson, args.kind || 'auto');
-        url = picked.url;
-        if (!filename) filename = `${assetId}.${extFromUrl(url, 'gltf')}`;
+        if (asset && asset.phId) {
+          result = await loadAssetFile({ id: asset.id, config, fetchImpl, kind: args.kind || 'auto' });
+          if (!filename && result.body) filename = `${asset.phId}.${extFromUrl(result.filename || asset.thumbnail, 'gltf')}`;
+        } else {
+          // Raw Poly Haven id not present in the catalog: resolve files API then proxy/download.
+          const filesRes = await fetchImpl(`https://api.polyhaven.com/files/${encodeURIComponent(assetId)}`, {
+            headers: { Accept: 'application/json', 'User-Agent': 'max-ai-game-studio' },
+            signal: AbortSignal.timeout(POLYHAVEN_TIMEOUT_MS),
+          });
+          if (!filesRes.ok) throw new Error(`Poly Haven files API HTTP ${filesRes.status} for "${assetId}".`);
+          const picked = pickFileFromPolyHaven(await filesRes.json(), args.kind || 'auto');
+          if (!picked) throw new Error('No downloadable file found for this Poly Haven asset.');
+          if (!filename) filename = `${assetId}.${extFromUrl(picked.url, 'gltf')}`;
+          result = await loadAssetFile({ url: picked.url, config, fetchImpl });
+        }
+      } else {
+        result = await loadAssetFile({ url: explicitUrl, config, fetchImpl });
       }
-      return downloadToSite({ slug, url, filename, config, fetchImpl, store, extra: { id: assetId || null } });
+      if (result.error || !result.body) throw new Error(result.error || 'Asset download failed.');
+
+      if (filename && (/[\\/]/.test(filename) || filename.includes('..'))) {
+        throw new Error('Unsafe asset filename: path separators and ".." are not allowed.');
+      }
+      const name = safeAssetFilename(filename || result.filename || `${assetId || 'asset'}.bin`);
+      const rel = normalizeSitePath(`assets/${name}`);
+      const abs = path.resolve(siteDir, rel);
+      if (!abs.startsWith(siteDir + path.sep)) throw new Error('Unsafe asset path.');
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, result.body);
+      return {
+        ok: true,
+        slug,
+        assetId: assetId || null,
+        path: rel,
+        size: result.body.length,
+        url: `${publicBaseUrl}/sites/${slug}/${rel}`,
+        license: asset?.license || 'CC0',
+        source: result.source || 'proxy',
+        cached: Boolean(result.cached),
+        note: 'Asset saved into site assets/. Reference it from game.js with a path relative to the site root.',
+      };
+    },
+
+    async get_game_asset(args = {}) {
+      const id = args.id ? String(args.id).trim() : '';
+      if (!id) {
+        return {
+          ok: true,
+          count: GAME_ASSET_COUNT,
+          total: GAME_ASSET_COUNT,
+          categories: listGameAssetCategories(),
+          featured: RUNTIME_CATALOG.filter((a) => ['rt_pine_tree', 'rt_rock_medium', 'rt_crate_loot', 'rt_house_small', 'rt_assault_rifle', 'rt_bot_soldier', 'rt_campfire', 'rt_health_pack'].includes(a.id)),
+          note: `Max AI game asset library has ${GAME_ASSET_COUNT} assets: ${POLYHAVEN_ASSETS.length} Poly Haven CC0, ${RUNTIME_CATALOG.length} offline procedural Three.js builders, 10 UI sprites and 10 sound cues.`,
+        };
+      }
+      const asset = getGameAsset(id);
+      if (!asset) throw new Error(`Unknown game asset "${id}". Use search_game_assets to find ids.`);
+      const primaryTag = (asset.tags || [])[0] || asset.type;
+      const related = GAME_ASSET_CATALOG
+        .filter((a) => a.id !== asset.id && (a.categories || []).includes((asset.categories || [])[0]) && (a.tags || []).includes(primaryTag))
+        .slice(0, 8)
+        .map((a) => ({ id: a.id, name: a.name, type: a.type }));
+      return {
+        ok: true,
+        asset,
+        thumbUrl: `/api/game-assets/thumb/${encodeURIComponent(asset.id)}`,
+        fileUrl: `/api/game-assets/file/${encodeURIComponent(asset.id)}`,
+        related,
+      };
+    },
+
+    async bundle_game_assets(args = {}) {
+      const slug = validateSlug(args.slug);
+      const siteDir = store.siteDir(slug);
+      store.getSite(slug);
+      const ids = (Array.isArray(args.asset_ids) ? args.asset_ids : args.asset_ids ? [args.asset_ids] : [])
+        .map((x) => String(x).trim())
+        .filter(Boolean)
+        .slice(0, 120);
+      const resolved = [];
+      const missing = [];
+      for (const id of ids) {
+        const a = getGameAsset(id);
+        if (a) resolved.push(a);
+        else missing.push(id);
+      }
+      const relModule = 'assets/runtime-assets.js';
+      const absModule = path.resolve(siteDir, relModule);
+      if (!absModule.startsWith(siteDir + path.sep)) throw new Error('Unsafe asset path.');
+      fs.mkdirSync(path.dirname(absModule), { recursive: true });
+      fs.copyFileSync(RUNTIME_ASSET_MODULE, absModule);
+      const rel = normalizeSitePath('assets/bundle.json');
+      const abs = path.resolve(siteDir, rel);
+      const bundle = {
+        slug,
+        generatedAt: new Date().toISOString(),
+        catalogCount: GAME_ASSET_COUNT,
+        runtimeModule: './runtime-assets.js',
+        count: resolved.length,
+        assets: resolved.map((a) => ({
+          id: a.id,
+          name: a.name,
+          type: a.type,
+          categories: a.categories,
+          tags: a.tags,
+          license: a.license,
+          source: a.source,
+          runtimeBuilder: a.runtimeBuilder || null,
+          thumbnailProxy: a.thumbnailProxy || a.thumbnail,
+          fileUrl: `/api/game-assets/file/${encodeURIComponent(a.id)}`,
+        })),
+      };
+      fs.writeFileSync(abs, JSON.stringify(bundle, null, 2));
+      return {
+        ok: true,
+        slug,
+        count: resolved.length,
+        missing,
+        path: rel,
+        runtimeModule: relModule,
+        url: `${publicBase()}/sites/${slug}/${rel}`,
+        note: 'Runtime asset module copied to assets/runtime-assets.js and bundle manifest written. Procedural assets build offline via createRuntimeAssets(THREE).build(id).',
+      };
     },
 
     async list_3d_games() {

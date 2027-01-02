@@ -167,6 +167,16 @@
                 </div>
               </div>
               <div id="gameTemplates" class="game-template-grid">
+                <button class="game-template" type="button" data-genre="battle-royale" data-title="Storm Island Royale" data-theme="forest" data-prompt="Build a complete, polished 3D battle royale game called 'Storm Island Royale' with a forest theme using create_3d_game genre battle-royale: varied hilly terrain, trees, rocks, buildings and loot crates, third-person soldier with weapon viewmodel, WASD + mouse look, sprint, jump, shooting with tracers/recoil/muzzle flash, 15 bots with AI, shrinking purple storm zone, health/armor/ammo HUD, minimap, kill counter, win/lose screen, restart and mobile touch controls. Publish it and reply with the live URL and controls.">
+                  <span class="game-template-ico">🪂</span>
+                  <span class="game-template-name">Battle Royale</span>
+                  <span class="game-template-desc">Storm zone, loot crates, bots &amp; minimap</span>
+                </button>
+                <button class="game-template" type="button" data-genre="survival" data-title="Wilderness Survival" data-theme="forest" data-prompt="Build a complete, polished 3D survival game called 'Wilderness Survival' with a forest theme using create_3d_game genre survival: day/night cycle, resource gathering (trees, rocks, berries), crafting and building placement (campfire, wall, spike trap, shelter), hunger and health, night zombies, inventory HUD, win after 3 nights, restart and mobile touch controls. Publish it and reply with the live URL and controls.">
+                  <span class="game-template-ico">🏕️</span>
+                  <span class="game-template-name">Survival</span>
+                  <span class="game-template-desc">Gather, build, craft &amp; survive the nights</span>
+                </button>
                 <button class="game-template" type="button" data-genre="runner" data-title="Neon Runner" data-theme="neon" data-prompt="Build a complete playable 3D endless runner game called 'Neon Runner' with a neon theme, 3 lanes, obstacles, coins, jump, keyboard + touch controls, HUD, restart and shadows. Use create_3d_game, publish it and reply with the live URL and controls.">
                   <span class="game-template-ico">🏃</span>
                   <span class="game-template-name">Runner</span>
@@ -197,6 +207,11 @@
                   <span class="game-template-name">io Arena</span>
                   <span class="game-template-desc">Battle bots, collect orbs, top the arena</span>
                 </button>
+                <button class="game-template" type="button" data-genre="sandbox" data-title="Block Builder" data-theme="candy" data-prompt="Build a complete playable 3D creative sandbox game called 'Block Builder' with a candy theme, open terrain, place and stack blocks with click/E or touch, collect stars, jump, keyboard + touch controls, HUD, restart and shadows. Use create_3d_game, publish it and reply with the live URL and controls.">
+                  <span class="game-template-ico">🧸</span>
+                  <span class="game-template-name">Sandbox</span>
+                  <span class="game-template-desc">Open world block building &amp; collectibles</span>
+                </button>
               </div>
 
               <div class="game-section-head">
@@ -212,16 +227,32 @@
 
               <div class="game-section-head">
                 <div>
-                  <h3>🌿 CC0 Asset Library</h3>
-                  <p class="section-sub">Poly Haven models &amp; textures — sab CC0 (free, no attribution needed).</p>
+                  <h3>🌿 Game Asset Library · 300 assets</h3>
+                  <p class="section-sub">Poly Haven CC0 models &amp; textures + 116 offline procedural 3D builders, UI sprites &amp; sounds — thumbnails load via Max AI proxy with local fallback.</p>
                 </div>
-                <span class="game-cc0-badge">CC0 · Poly Haven</span>
+                <span class="game-cc0-badge">300 assets · CC0 + Procedural</span>
               </div>
               <form id="gameAssetForm" class="game-asset-search">
-                <input id="gameAssetSearch" class="search-input" type="search" placeholder="Search rocks, trees, brick, metal…" aria-label="Search game assets" />
+                <input id="gameAssetSearch" class="search-input" type="search" placeholder="Search rocks, trees, crates, weapons, towers…" aria-label="Search game assets" />
+                <select id="gameAssetCategory" class="game-asset-filter" aria-label="Filter asset category">
+                  <option value="">All categories</option>
+                  <option value="nature">Nature</option>
+                  <option value="props">Props</option>
+                  <option value="buildings">Buildings</option>
+                  <option value="vehicles">Vehicles</option>
+                  <option value="weapons">Weapons</option>
+                  <option value="pickups">Pickups</option>
+                  <option value="characters">Characters</option>
+                  <option value="environments">Environments</option>
+                  <option value="textures">Textures</option>
+                  <option value="ui-sprites">UI sprites</option>
+                  <option value="sounds">Sounds</option>
+                  <option value="procedural">Procedural (offline)</option>
+                  <option value="polyhaven">Poly Haven CC0</option>
+                </select>
                 <button id="gameAssetSearchBtn" class="btn btn-primary btn-sm" type="submit">🔍 Search</button>
               </form>
-              <div id="gameAssetNote" class="game-asset-note">Search free CC0 assets for your games. Ask Max AI to download any asset into your game.</div>
+              <div id="gameAssetNote" class="game-asset-note">300 game-ready assets — click any asset to ask Max AI to use it in your game. Thumbnails load through the Max AI proxy with local fallback.</div>
               <div id="gameAssetsGrid" class="game-asset-grid">
                 <div class="empty-hint">Asset library load ho rahi hai…</div>
               </div>

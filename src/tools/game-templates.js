@@ -8,9 +8,11 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const TEMPLATE_DIR = path.join(REPO_ROOT, 'templates', 'game');
 const VENDOR_DIR = path.join(REPO_ROOT, 'public', 'vendor');
 
-export const GAME_GENRES = ['runner', 'platformer', 'fps', 'arena', 'maze', 'tower-defense', 'sandbox'];
+export const GAME_GENRES = ['battle-royale', 'survival', 'runner', 'platformer', 'fps', 'arena', 'maze', 'tower-defense', 'sandbox'];
 
 export const GENRE_LABELS = {
+  'battle-royale': 'Battle Royale',
+  survival: 'Survival Craft',
   runner: 'Endless Runner',
   platformer: '3D Platformer',
   fps: 'FPS Arena',
@@ -21,6 +23,8 @@ export const GENRE_LABELS = {
 };
 
 export const GENRE_CONTROLS = {
+  'battle-royale': 'WASD move, mouse/drag look, click/Space shoot, Shift sprint, Space jump, E open loot crates',
+  survival: 'WASD move, mouse/drag look, E/F gather/attack, 1–4 build, B place, Q eat, Shift sprint, Space jump',
   runner: 'A/D or ←/→ change lane, Space jump',
   platformer: 'WASD/arrows move, Space jump',
   fps: 'WASD move, mouse look, click shoot',
@@ -94,10 +98,16 @@ export function buildGameFiles({ title, slug, genre, theme, features = [], asset
     2
   );
 
+  const runtimeAssetsPath = path.join(REPO_ROOT, 'public', 'game-assets', 'runtime-assets.js');
+  const runtimeAssets = fs.existsSync(runtimeAssetsPath)
+    ? fs.readFileSync(runtimeAssetsPath, 'utf8')
+    : '';
+
   return [
     { path: 'index.html', content: indexHtml },
     { path: 'styles.css', content: css },
     { path: 'game.js', content: gameJs },
+    { path: 'assets/runtime-assets.js', content: runtimeAssets },
     { path: 'game-manifest.json', content: manifest },
     { path: 'README.md', content: `# ${safeTitle}\n\nPlayable 3D ${GENRE_LABELS[genre]} (${safeTheme} theme) built by Max AI Game Studio.\n\n- Controls: ${GENRE_CONTROLS[genre]} (keyboard + touch)\n- Fully offline: Three.js is vendored in \`vendor/\`.\n- Restart with R or the on-screen Restart button.\n` },
     ...readThreeVendorFiles(),

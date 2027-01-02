@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Max AI · Game Asset Library (300 assets)</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #0b0f14; color: #e6edf5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      header { padding: 22px 20px 12px; max-width: 1280px; margin: 0 auto; }
+      h1 { margin: 0 0 6px; font-size: 24px; }
+      .sub { color: #8b9bb0; font-size: 13px; line-height: 1.5; }
+      .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+      input, select, button { font: inherit; border-radius: 10px; border: 1px solid #243244; background: #111a24; color: #e6edf5; padding: 9px 12px; }
+      input { flex: 1; min-width: 200px; }
+      button { cursor: pointer; }
+      button:hover { border-color: #7ee787; color: #7ee787; }
+      main { max-width: 1280px; margin: 0 auto; padding: 10px 20px 60px; display: grid; grid-template-columns: 1fr 360px; gap: 18px; }
+      @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; align-content: start; }
+      .card { background: #111a24; border: 1px solid #1f2d3d; border-radius: 14px; overflow: hidden; cursor: pointer; text-align: left; padding: 0; }
+      .card:hover { border-color: #7ee787; transform: translateY(-2px); }
+      .card.active { border-color: #7ee787; box-shadow: 0 0 0 2px rgba(126,231,135,0.25); }
+      .thumb { aspect-ratio: 1; background: #0f1720; display: grid; place-items: center; overflow: hidden; }
+      .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .meta { padding: 8px 10px 10px; }
+      .name { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .tags { font-size: 10.5px; color: #8b9bb0; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .panel { position: sticky; top: 14px; align-self: start; background: #111a24; border: 1px solid #1f2d3d; border-radius: 16px; padding: 14px; }
+      .panel canvas { width: 100%; height: 240px; display: block; border-radius: 12px; background: radial-gradient(circle at 50% 35%, #1b2a3d, #0b0f14); }
+      .panel h2 { margin: 10px 0 4px; font-size: 18px; }
+      .panel p { margin: 0 0 8px; font-size: 12px; color: #8b9bb0; line-height: 1.5; }
+      .pill { display: inline-block; font-size: 10px; padding: 3px 8px; border-radius: 999px; background: rgba(126,231,135,0.12); border: 1px solid rgba(126,231,135,0.3); color: #7ee787; margin-right: 4px; }
+      .note { color: #8b9bb0; font-size: 12px; margin: 8px 0 12px; }
+      .empty { grid-column: 1 / -1; color: #8b9bb0; padding: 24px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>🎮 Max AI Game Asset Library</h1>
+      <div class="sub">300 game-ready assets: Poly Haven CC0 models &amp; textures, 116 offline procedural Three.js builders, UI sprites and sounds. Thumbnails are served through the Max AI proxy with local SVG fallback.</div>
+      <div class="bar">
+        <input id="q" type="search" placeholder="Search trees, rocks, weapons, towers, sounds…" />
+        <select id="cat">
+          <option value="">All categories</option>
+          <option value="nature">Nature</option>
+          <option value="props">Props</option>
+          <option value="buildings">Buildings</option>
+          <option value="vehicles">Vehicles</option>
+          <option value="weapons">Weapons</option>
+          <option value="pickups">Pickups</option>
+          <option value="characters">Characters</option>
+          <option value="environments">Environments</option>
+          <option value="textures">Textures</option>
+          <option value="ui-sprites">UI sprites</option>
+          <option value="sounds">Sounds</option>
+          <option value="procedural">Procedural (offline)</option>
+          <option value="polyhaven">Poly Haven CC0</option>
+        </select>
+        <button id="go" type="button">Search</button>
+      </div>
+      <div id="note" class="note">Loading catalog…</div>
+    </header>
+    <main>
+      <div id="grid" class="grid"><div class="empty">Loading assets…</div></div>
+      <aside class="panel">
+        <canvas id="preview" width="360" height="240"></canvas>
+        <h2 id="pname">Select an asset</h2>
+        <p id="pdesc">Click any asset card to preview it. Procedural <code>rt_*</code> assets render live with Three.js offline.</p>
+        <div id="ppills"></div>
+        <p id="pcode" style="margin-top:10px"></p>
+      </aside>
+    </main>
+    <script type="module">
+      import * as THREE from '/vendor/three.module.min.js';
+      import { createRuntimeAssets } from '/game-assets/runtime-assets.js';
+
+      const RA = createRuntimeAssets(THREE);
+      const grid = document.getElementById('grid');
+      const note = document.getElementById('note');
+      const canvas = document.getElementById('preview');
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(42, 360 / 240, 0.1, 200);
+      scene.add(new THREE.HemisphereLight(0xbfe3ff, 0x1b2a3d, 1.2));
+      const key = new THREE.DirectionalLight(0xfff3d6, 2.4);
+      key.position.set(6, 10, 7);
+      scene.add(key);
+      let current = null;
+      let spin = 0;
+      let selectedId = null;
+
+      function showAsset(asset) {
+        selectedId = asset.id;
+        document.querySelectorAll('.card').forEach((c) => c.classList.toggle('active', c.dataset.id === asset.id));
+        document.getElementById('pname').textContent = asset.name;
+        document.getElementById('pdesc').textContent = `${asset.type} · ${asset.categories.join(', ')} · ${asset.license}`;
+        document.getElementById('ppills').innerHTML = (asset.tags || []).slice(0, 6).map((t) => `<span class="pill">${t}</span>`).join('');
+        document.getElementById('pcode').innerHTML = asset.runtimeBuilder
+          ? `<code>RA.build('${asset.id}')</code> — offline procedural Three.js asset`
+          : `Thumbnail: <code>/api/game-assets/thumb/${asset.id}</code> · File: <code>/api/game-assets/file/${asset.id}</code>`;
+        if (current) { scene.remove(current); current = null; }
+        if (asset.runtimeBuilder && RA.has(asset.id)) {
+          current = RA.build(asset.id);
+          const box = new THREE.Box3().setFromObject(current);
+          const size = box.getSize(new THREE.Vector3());
+          const center = box.getCenter(new THREE.Vector3());
+          current.position.sub(center);
+          const radius = Math.max(1, Math.max(size.x, size.y, size.z));
+          camera.position.set(radius * 1.7, radius * 1.2, radius * 2.1);
+          camera.lookAt(0, 0, 0);
+          scene.add(current);
+        } else {
+          camera.position.set(0, 1, 4);
+          camera.lookAt(0, 0, 0);
+        }
+      }
+
+      function renderGrid(assets) {
+        grid.innerHTML = '';
+        if (!assets.length) { grid.innerHTML = '<div class="empty">No assets found. Try another search or category.</div>'; return; }
+        for (const asset of assets) {
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'card';
+          card.dataset.id = asset.id;
+          card.innerHTML = `<div class="thumb"><img loading="lazy" alt="${asset.name}" src="${asset.thumbnailProxy || asset.thumbnail}"></div><div class="meta"><div class="name">${asset.name}</div><div class="tags">${asset.type} · ${(asset.categories || []).slice(0, 2).join(', ')} · ${asset.source === 'polyhaven' ? 'CC0' : 'offline'}</div></div>`;
+          card.querySelector('img').addEventListener('error', (ev) => {
+            const img = ev.target;
+            if (!img.dataset.fallback) { img.dataset.fallback = '1'; img.src = `/api/game-assets/thumb/${encodeURIComponent(asset.id)}`; }
+            else { img.src = '/game-assets/fallback-thumb.svg'; }
+          });
+          card.addEventListener('click', () => showAsset(asset));
+          grid.appendChild(card);
+        }
+      }
+
+      async function load() {
+        const q = encodeURIComponent(document.getElementById('q').value || '');
+        const cat = encodeURIComponent(document.getElementById('cat').value || '');
+        note.textContent = 'Loading…';
+        try {
+          const res = await fetch(`/api/game-assets?q=${q}&type=both&category=${cat}&limit=300`);
+          const data = await res.json();
+          renderGrid(data.assets || []);
+          note.textContent = `${data.total ?? (data.assets || []).length} assets in library · showing ${(data.assets || []).length}${data.source ? ` · ${data.source}` : ''}`;
+        } catch (err) {
+          note.textContent = `Failed to load catalog: ${err.message}`;
+        }
+      }
+      document.getElementById('go').addEventListener('click', load);
+      document.getElementById('cat').addEventListener('change', load);
+      document.getElementById('q').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') load(); });
+      renderer.setAnimationLoop(() => {
+        if (current) { current.rotation.y += 0.012; }
+        renderer.render(scene, camera);
+      });
+      load();
+    </script>
+  </body>
+</html>
