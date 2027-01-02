@@ -969,11 +969,104 @@
       const cats = (asset.categories || []).slice(0, 2).join(' · ');
       meta.textContent = `${asset.type || 'asset'}${cats ? ` · ${cats}` : ''} · ${asset.source === 'polyhaven' ? 'CC0' : 'offline'}`;
       card.append(thumb, name, meta);
-      card.addEventListener('click', () => {
-        prefillChat(`Build a complete playable 3D game and use the asset "${asset.id}" (${asset.name || asset.id}${asset.runtimeBuilder ? `, runtime builder ${asset.runtimeBuilder}` : ''}) in it. Bundle/download it with bundle_game_assets/download_game_asset if useful, publish with create_3d_game and reply with the live URL.`);
-      });
+      card.addEventListener('click', () => openAssetModal(asset));
       els.gameAssetsGrid.appendChild(card);
     }
+  }
+
+  function assetBuildPrompt(asset, existingSlug = '') {
+    const id = asset.id;
+    const label = `${asset.name || id}${asset.runtimeBuilder ? `, runtime builder ${asset.runtimeBuilder}` : ''}`;
+    if (existingSlug) {
+      return `Add the game asset "${id}" (${label}) into my existing hosted game "${existingSlug}" (sites/${existingSlug}/). Use the 3d-game-design skill, load it correctly with no errors (runtime assets via RA.build / RA.has fallback, downloaded files from ./assets/ only, no CDN/hotlink), place it in the world so it is visible and interactive, then re-publish with host_site for the same slug, verify the live URL/assets return 200, and reply with the live URL.`;
+    }
+    return `Build a complete playable 3D game and use the asset "${id}" (${label}) in it. Follow the 3d-game-design skill, load assets correctly with no errors (RA.build/RA.has fallback, no CDN/hotlink), bundle/download with bundle_game_assets or download_game_asset if useful, publish with create_3d_game/host_site, verify the live URL and reply with the live URL and controls.`;
+  }
+
+  function openAssetModal(asset) {
+    if (!els.previewModal || !els.previewBody) return;
+    els.previewIcon.textContent = asset.type === 'textures' ? '🧱' : asset.type === 'sounds' ? '🔊' : asset.type === 'ui' ? '🎯' : '🧊';
+    els.previewTitle.textContent = asset.name || asset.id;
+    const bits = [asset.type || 'asset', ...(asset.categories || []).slice(0, 2), asset.source === 'polyhaven' ? 'CC0' : 'offline'];
+    els.previewMeta.textContent = bits.join(' · ');
+    els.previewDownload.classList.add('hidden');
+    els.previewBody.innerHTML = '';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'asset-modal';
+    const img = document.createElement('img');
+    img.className = 'preview-media preview-image asset-modal-img';
+    img.alt = asset.name || asset.id;
+    img.src = asset.thumbnailProxy || `/api/game-assets/thumb/${encodeURIComponent(asset.id)}`;
+    img.addEventListener('error', () => { img.src = `/api/game-assets/thumb/${encodeURIComponent(asset.id)}`; });
+    wrap.appendChild(img);
+
+    const info = document.createElement('div');
+    info.className = 'asset-modal-info';
+    const idLine = document.createElement('div');
+    idLine.className = 'asset-modal-id';
+    idLine.textContent = `ID: ${asset.id}${asset.runtimeBuilder ? ` · builder: ${asset.runtimeBuilder}` : ''}`;
+    info.appendChild(idLine);
+    const tags = document.createElement('div');
+    tags.className = 'asset-modal-tags';
+    tags.textContent = (asset.tags || []).slice(0, 8).map((t) => `#${t}`).join(' ');
+    info.appendChild(tags);
+    const hint = document.createElement('p');
+    hint.className = 'asset-modal-hint';
+    hint.textContent = asset.source === 'polyhaven'
+      ? 'CC0 asset — Max AI isse proxy se download karke game me laga sakta hai (procedural fallback ke saath).'
+      : 'Offline procedural asset — game me turant load hota hai, koi internet nahi chahiye.';
+    info.appendChild(hint);
+
+    const actions = document.createElement('div');
+    actions.className = 'asset-modal-actions';
+    const buildBtn = document.createElement('button');
+    buildBtn.type = 'button';
+    buildBtn.className = 'btn btn-primary btn-sm';
+    buildBtn.textContent = '🎮 Is asset se game banao';
+    buildBtn.addEventListener('click', () => {
+      closePreview();
+      sendMessage(assetBuildPrompt(asset));
+    });
+    actions.appendChild(buildBtn);
+
+    if (state.games && state.games.length) {
+      const select = document.createElement('select');
+      select.className = 'asset-modal-select';
+      select.setAttribute('aria-label', 'Choose existing game');
+      for (const site of state.games) {
+        const opt = document.createElement('option');
+        opt.value = site.slug;
+        opt.textContent = site.title || site.slug;
+        select.appendChild(opt);
+      }
+      const placeBtn = document.createElement('button');
+      placeBtn.type = 'button';
+      placeBtn.className = 'btn btn-ghost btn-sm';
+      placeBtn.textContent = '➕ Existing game me lagao';
+      placeBtn.addEventListener('click', () => {
+        const slug = select.value;
+        closePreview();
+        sendMessage(assetBuildPrompt(asset, slug));
+      });
+      actions.appendChild(select);
+      actions.appendChild(placeBtn);
+    }
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn btn-ghost btn-sm';
+    copyBtn.textContent = '📋 Copy ID';
+    copyBtn.addEventListener('click', () => {
+      try { navigator.clipboard.writeText(asset.id); } catch { /* ignore */ }
+      copyBtn.textContent = '✓ Copied';
+      setTimeout(() => { copyBtn.textContent = '📋 Copy ID'; }, 1200);
+    });
+    actions.appendChild(copyBtn);
+    info.appendChild(actions);
+    wrap.appendChild(info);
+    els.previewBody.appendChild(wrap);
+    els.previewModal.classList.remove('hidden');
   }
 
   async function loadGameAssets(query = '', category = '') {
@@ -2381,11 +2474,11 @@
   if (els.gamesRefresh) els.gamesRefresh.addEventListener('click', loadGames);
   if (els.gameTemplates) {
     els.gameTemplates.querySelectorAll('.game-template').forEach((btn) => {
-      btn.addEventListener('click', () => prefillChat(btn.dataset.prompt || 'Build a complete playable 3D game with create_3d_game.'));
+      btn.addEventListener('click', () => sendMessage(btn.dataset.prompt || 'Build a complete playable 3D game with create_3d_game.'));
     });
   }
   document.querySelectorAll('[data-game-prompt]').forEach((btn) => {
-    btn.addEventListener('click', () => prefillChat(btn.getAttribute('data-game-prompt')));
+    btn.addEventListener('click', () => sendMessage(btn.getAttribute('data-game-prompt')));
   });
   if (els.gameAssetForm) {
     els.gameAssetForm.addEventListener('submit', (ev) => {

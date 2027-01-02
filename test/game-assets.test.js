@@ -373,3 +373,13 @@ test('3D game skill and prompt teach correct asset loading and error prevention'
     assert.match(prompt, new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
   }
 });
+
+test('Game Studio asset click opens preview modal and sends build/place prompts directly', () => {
+  const app = fs.readFileSync(path.join(process.cwd(), 'public', 'app.js'), 'utf8');
+  for (const word of ['openAssetModal', 'assetBuildPrompt', 'Is asset se game banao', 'Existing game me lagao', 'sendMessage(assetBuildPrompt']) {
+    assert.ok(app.includes(word), `app.js missing: ${word}`);
+  }
+  assert.doesNotMatch(app, /card\.addEventListener\('click', \(\) => \{\s*prefillChat/);
+  const css = fs.readFileSync(path.join(process.cwd(), 'public', 'styles.css'), 'utf8');
+  assert.match(css, /\.asset-modal/);
+});
