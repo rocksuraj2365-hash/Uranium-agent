@@ -41,7 +41,10 @@ sites/<slug>/
   game-manifest.json
   vendor/three.module.min.js
   vendor/three.core.min.js
+  vendor/GLTFLoader.js
+  vendor/BufferGeometryUtils.js
   assets/runtime-assets.js
+  assets/asset-loader.js
 ```
 Import at the top of `game.js` using **relative paths**:
 ```js
@@ -77,23 +80,32 @@ function spawnAsset(id, x, y, z, { scale = 1, rotY = 0, fallback = 'rt_crate_woo
 ```
 Use `RA.names` / `RA.assets` to inspect available builders. Cloning: `const copy = RA.build(id)` is cheap and creates fresh meshes; use `InstancedMesh` yourself for hundreds of identical props.
 
-### Using downloaded Poly Haven files (optional enhancement)
-- Only after `download_game_asset` succeeds. Check the returned path and file exists before importing.
-- GLTFLoader is **not vendored by default**. Either (a) avoid GLTFLoader and use procedural `rt_*` assets, or (b) copy a local loader module into `vendor/` and import it relatively — never import from a CDN like jsdelivr/unpkg.
-- Textures: load with `new THREE.TextureLoader().load('./assets/<file>.jpg')`, set `colorSpace = THREE.SRGBColorSpace`, and wrap in `onError` to fall back to a procedural `CanvasTexture`.
+### Using real downloaded Poly Haven models/textures (now fully supported)
+- `download_game_asset({ slug, asset_id: 'ph_model_rock_07' })` now downloads the **entire 1k GLTF bundle** (`.gltf` + `.bin` + textures) through the Max AI proxy/cache into `sites/<slug>/assets/<phId>/` preserving relative paths, and returns `entry` (e.g. `assets/rock_07/rock_07.gltf`), `files`, `skipped`, `size`. Never construct the Poly Haven URLs yourself.
+- Every game site bundles a vendored `vendor/GLTFLoader.js`, `vendor/BufferGeometryUtils.js` and a ready helper `assets/asset-loader.js`. Import the helper relatively and load local files only:
 ```js
-function loadTextureWithFallback(url, fallbackColor = 0x4a7c59) {
-  const tex = new THREE.TextureLoader().load(url, undefined, undefined, () => {
-    const c = document.createElement('canvas'); c.width = c.height = 64;
-    const g = c.getContext('2d'); g.fillStyle = '#' + fallbackColor.toString(16).padStart(6, '0');
-    g.fillRect(0, 0, 64, 64);
-    tex.image = c; tex.needsUpdate = true;
-  });
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
+import * as THREE from './vendor/three.module.min.js';
+import { createRuntimeAssets } from './assets/runtime-assets.js';
+import { createAssetLoader } from './assets/asset-loader.js';
+
+const RA = createRuntimeAssets(THREE);
+const assets = createAssetLoader({ scene, runtimeAssets: RA });
+
+// Real Poly Haven GLTF (local path from download_game_asset entry):
+const rock = await assets.loadGLTF('./assets/rock_07/rock_07.gltf', {
+  fallback: 'rt_rock_large',   // offline procedural fallback if file missing/corrupt
+  scale: 1.4,
+  position: [6, 0, -8],
+  rotationY: 0.7,
+});
+// Texture with sRGB + fallback:
+const groundTex = await assets.loadTexture('./assets/grass.jpg', { repeat: [8, 8], fallbackColor: 0x3f7d3a });
 ```
-- Never hotlink `https://cdn.polyhaven.com/...` in `game.js` or CSS. Browser URLs must be local (`./assets/...`) or same-origin `/api/game-assets/thumb|file/:id`.
+- **No race conditions:** `loadGLTF` returns a Promise and never rejects (on error it builds the procedural fallback). Either `await` each load before starting gameplay, or queue with `assets.queueGLTF(...)` and `await assets.waitAll()` before `startGame()`; while loading show a "Loading assets…" overlay. Never read `.geometry` from a possibly-undefined model in the render loop — use a fallback object or wait first.
+- Do **not** import bare `'three'` or `'three/addons/...'`; GLTFLoader is already rewritten to import `./three.module.min.js`. Never import from jsdelivr/unpkg/CDN.
+- Textures via `assets.loadTexture(url, opts)` set `colorSpace = THREE.SRGBColorSpace` and create a `CanvasTexture` fallback on error.
+- Never hotlink `https://cdn.polyhaven.com/...` or `https://dl.polyhaven.org/...` in `game.js` or CSS. Browser URLs must be local (`./assets/...`) or same-origin `/api/game-assets/thumb|file/:id`.
+- If a Poly Haven model fails to load or exceeds the size cap, use the procedural `rt_*` equivalent from the selection table — the game must still look complete.
 
 ## 2. Asset selection playbook
 | Theme / genre | Nature & world | Props / structures | Characters / items |
@@ -182,6 +194,7 @@ For any asset id not listed, call `search_game_assets` or `get_game_asset` inste
 - [ ] `index.html` uses relative `./styles.css` and `<script type="module" src="./game.js">`.
 - [ ] `game.js` imports only relative local modules; no `http(s)://` asset URLs or CDN imports.
 - [ ] Every `RA.build('rt_...')` id exists (use `RA.has` or fallback wrapper).
+- [ ] Real GLTF loads use `assets/asset-loader.js` with local `./assets/...` paths, `await`/`waitAll()` before gameplay, and a procedural `fallback` id; no bare `'three'` imports and no remote asset URLs.
 - [ ] Site is under 25MB.
 - [ ] Open `/sites/<slug>/` (or curl) and confirm HTML/JS/vendor/assets return 200.
 - [ ] If a headless browser is available, load the game and check for console/page errors and that canvas renders.

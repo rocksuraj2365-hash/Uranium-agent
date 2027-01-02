@@ -325,6 +325,72 @@ export const GAME_TOOL_DEFINITIONS = [
   ),
 ];
 
+async function downloadPolyHavenModelBundle({ slug, siteDir, phId, assetId, asset, fetchImpl, publicBaseUrl }) {
+  const filesRes = await fetchImpl(`https://api.polyhaven.com/files/${encodeURIComponent(phId)}`, {
+    headers: { Accept: 'application/json', 'User-Agent': 'max-ai-game-studio' },
+    signal: AbortSignal.timeout(POLYHAVEN_TIMEOUT_MS),
+  });
+  if (!filesRes || !filesRes.ok) return null;
+  const filesJson = await filesRes.json();
+  const gltfTree = filesJson?.gltf;
+  if (!gltfTree) return null;
+  const resKey = gltfTree['1k'] ? '1k' : Object.keys(gltfTree)[0];
+  const node = gltfTree[resKey]?.gltf;
+  if (!node?.url) return null;
+  const baseRel = `assets/${phId}`;
+  const downloads = [{ rel: `${phId}.gltf`, url: node.url }];
+  for (const [rel, info] of Object.entries(node.include || {})) {
+    if (info?.url) downloads.push({ rel, url: info.url });
+  }
+  const saved = [];
+  const skipped = [];
+  let total = 0;
+  const perFileLimit = 15 * 1024 * 1024;
+  for (const d of downloads) {
+    const cleanRel = String(d.rel).replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!cleanRel || cleanRel.includes('..')) continue;
+    const rel = normalizeSitePath(path.posix.join(baseRel, cleanRel));
+    if (!rel.startsWith(baseRel + '/')) continue;
+    try {
+      const res = await fetchImpl(d.url, {
+        headers: { 'User-Agent': 'max-ai-game-studio', Accept: '*/*' },
+        signal: AbortSignal.timeout(20000),
+        redirect: 'follow',
+      });
+      if (!res || !res.ok) { skipped.push(cleanRel); continue; }
+      const len = Number(res.headers?.get?.('content-length') || 0);
+      if (len > perFileLimit || total + len > MAX_GAME_ASSET_BYTES) { skipped.push(cleanRel); continue; }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (!buf.length || buf.length > perFileLimit || total + buf.length > MAX_GAME_ASSET_BYTES) { skipped.push(cleanRel); continue; }
+      const abs = path.resolve(siteDir, rel);
+      if (!abs.startsWith(siteDir + path.sep)) continue;
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, buf);
+      total += buf.length;
+      saved.push(rel);
+    } catch {
+      skipped.push(cleanRel);
+    }
+  }
+  if (!saved.some((f) => f.endsWith('.gltf'))) return null;
+  const entry = `${baseRel}/${phId}.gltf`;
+  return {
+    ok: true,
+    slug,
+    assetId: assetId || asset?.id || null,
+    path: entry,
+    entry,
+    files: saved,
+    skipped,
+    size: total,
+    url: `${publicBaseUrl}/sites/${slug}/${entry}`,
+    license: asset?.license || 'CC0',
+    source: 'polyhaven-bundle',
+    cached: false,
+    note: `Real Poly Haven GLTF saved with its .bin/textures in ${baseRel}/. Load locally in game.js: import { createAssetLoader } from './assets/asset-loader.js'; const assets = createAssetLoader({ scene, THREE, runtimeAssets: RA }); await assets.loadGLTF('./${entry}', { fallback: 'rt_rock_large', scale: 1, position: [0, 0, 0] });`,
+  };
+}
+
 export function createGameHandlers({ config, fetchImpl = globalThis.fetch }) {
   const store = createHostingStore(config);
   const publicBase = () => resolvePublicBase(config.env || process.env, '');
@@ -433,6 +499,24 @@ export function createGameHandlers({ config, fetchImpl = globalThis.fetch }) {
           source: 'procedural',
           note: `Procedural asset ready offline. Use createRuntimeAssets(THREE).build('${asset.id}') from assets/runtime-assets.js.`,
         };
+      }
+
+      if (!explicitUrl) {
+        const phId = asset?.phId || (!asset && assetId && !assetId.startsWith('rt_') ? assetId : '');
+        const isModel = (!asset && phId) || (asset && asset.type === 'models');
+        const kindWanted = String(args.kind || 'auto').toLowerCase();
+        if (phId && isModel && (kindWanted === 'auto' || kindWanted === 'model' || kindWanted === 'gltf')) {
+          const bundle = await downloadPolyHavenModelBundle({
+            slug,
+            siteDir,
+            phId,
+            assetId,
+            asset,
+            fetchImpl,
+            publicBaseUrl,
+          });
+          if (bundle) return bundle;
+        }
       }
 
       let result;

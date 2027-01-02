@@ -268,9 +268,9 @@ test('game asset tools: search, get, bundle and download procedural/Poly Haven a
   const h2 = createGameHandlers({ config, fetchImpl: proxyFetch });
   const dlPh = await h2.download_game_asset({ slug: game.slug, asset_id: 'ph_model_rock_07' });
   assert.equal(dlPh.ok, true);
-  assert.equal(dlPh.path, 'assets/rock_07.gltf');
+  assert.equal(dlPh.path, 'assets/rock_07/rock_07.gltf');
   assert.equal(dlPh.license, 'CC0');
-  assert.equal(fs.readFileSync(path.join(root, 'sites', game.slug, 'assets', 'rock_07.gltf'), 'utf8'), 'GLTFDATA');
+  assert.equal(fs.readFileSync(path.join(root, 'sites', game.slug, 'assets', 'rock_07', 'rock_07.gltf'), 'utf8'), 'GLTFDATA');
 });
 
 test('battle-royale and survival games are complete, bundled offline and served', async () => {
@@ -403,4 +403,50 @@ test('bundle_game_assets supports all:true (all 300 assets) and UI has load-all 
   for (const word of ['selectedAssetPrompt', 'bundle_game_assets', 'all: true', 'game-asset-check', 'loadGameAssets(\'\', \'\', { all: true })']) {
     assert.ok(app.includes(word), `app missing ${word}`);
   }
+});
+
+test('real Poly Haven GLTF bundle downloads gltf + bin + textures and games bundle GLTFLoader/asset-loader', async () => {
+  const { root, config } = newConfig();
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(String(url));
+    if (String(url) === 'https://api.polyhaven.com/files/rock_07') {
+      return new Response(JSON.stringify({
+        gltf: {
+          '1k': {
+            gltf: {
+              url: 'https://dl.polyhaven.org/file/rock_07_1k.gltf',
+              include: {
+                'rock_07.bin': { url: 'https://dl.polyhaven.org/file/rock_07.bin' },
+                'textures/rock_07_diff_1k.jpg': { url: 'https://dl.polyhaven.org/file/rock_07_diff_1k.jpg' },
+              },
+            },
+          },
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (String(url).endsWith('.gltf')) return new Response('{"asset":{"version":"2.0"}}', { status: 200 });
+    if (String(url).endsWith('.bin')) return new Response('BINDATA', { status: 200 });
+    return new Response('JPGDATA', { status: 200 });
+  };
+  const h = createGameHandlers({ config, fetchImpl: fakeFetch });
+  const game = await h.create_3d_game({ title: 'Real Asset Test', genre: 'sandbox', theme: 'forest' });
+  const res = await h.download_game_asset({ slug: game.slug, asset_id: 'ph_model_rock_07' });
+  assert.equal(res.ok, true);
+  assert.equal(res.source, 'polyhaven-bundle');
+  assert.equal(res.entry, 'assets/rock_07/rock_07.gltf');
+  assert.ok(res.files.includes('assets/rock_07/rock_07.bin'));
+  assert.ok(res.files.includes('assets/rock_07/textures/rock_07_diff_1k.jpg'));
+  assert.ok(fs.existsSync(path.join(root, 'sites', game.slug, 'assets/rock_07/rock_07.gltf')));
+  assert.ok(fs.existsSync(path.join(root, 'sites', game.slug, 'assets/rock_07/textures/rock_07_diff_1k.jpg')));
+  // Game site bundles vendored loader + helper with relative imports only.
+  assert.ok(fs.existsSync(path.join(root, 'sites', game.slug, 'vendor/GLTFLoader.js')));
+  assert.ok(fs.existsSync(path.join(root, 'sites', game.slug, 'vendor/BufferGeometryUtils.js')));
+  const helper = fs.readFileSync(path.join(root, 'sites', game.slug, 'assets/asset-loader.js'), 'utf8');
+  assert.match(helper, /GLTFLoader/);
+  assert.match(helper, /loadGLTF/);
+  assert.match(helper, /waitAll/);
+  const loader = fs.readFileSync(path.join(root, 'sites', game.slug, 'vendor/GLTFLoader.js'), 'utf8');
+  assert.match(loader, /from '\.\/three\.module\.min\.js'/);
+  assert.doesNotMatch(loader, /from 'three'/);
 });

@@ -35,7 +35,7 @@ export const GENRE_CONTROLS = {
 };
 
 export function readThreeVendorFiles() {
-  const names = ['three.module.min.js', 'three.core.min.js'];
+  const names = ['three.module.min.js', 'three.core.min.js', 'GLTFLoader.js', 'BufferGeometryUtils.js'];
   const files = [];
   for (const name of names) {
     let abs = path.join(VENDOR_DIR, name);
@@ -102,12 +102,17 @@ export function buildGameFiles({ title, slug, genre, theme, features = [], asset
   const runtimeAssets = fs.existsSync(runtimeAssetsPath)
     ? fs.readFileSync(runtimeAssetsPath, 'utf8')
     : '';
+  const assetLoaderPath = path.join(REPO_ROOT, 'public', 'game-assets', 'asset-loader.js');
+  const assetLoader = fs.existsSync(assetLoaderPath)
+    ? fs.readFileSync(assetLoaderPath, 'utf8')
+    : '';
 
   return [
     { path: 'index.html', content: indexHtml },
     { path: 'styles.css', content: css },
     { path: 'game.js', content: gameJs },
     { path: 'assets/runtime-assets.js', content: runtimeAssets },
+    ...(assetLoader ? [{ path: 'assets/asset-loader.js', content: assetLoader }] : []),
     { path: 'game-manifest.json', content: manifest },
     { path: 'README.md', content: `# ${safeTitle}\n\nPlayable 3D ${GENRE_LABELS[genre]} (${safeTheme} theme) built by Max AI Game Studio.\n\n- Controls: ${GENRE_CONTROLS[genre]} (keyboard + touch)\n- Fully offline: Three.js is vendored in \`vendor/\`.\n- Restart with R or the on-screen Restart button.\n` },
     ...readThreeVendorFiles(),
