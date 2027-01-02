@@ -1171,7 +1171,12 @@ export function createAppServer({ config, provider, store, agent, fetchImpl = gl
         // ---- Inline workspace preview API (safe, read-only, within workspace) ----
         const previewMatch = pathname.match(/^\/api\/preview\/(.+)$/);
         if (previewMatch && (method === 'GET' || method === 'HEAD')) {
-          const rel = previewMatch[1];
+          let rel;
+          try {
+            rel = previewMatch[1].split('/').map((seg) => decodeURIComponent(seg)).join('/');
+          } catch {
+            return sendJson(res, 400, { error: 'Invalid preview path.' });
+          }
           let abs;
           try {
             abs = resolveSafePath(config.workspaceRoot, rel, { mustExist: true });

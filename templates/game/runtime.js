@@ -65,7 +65,8 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(palette.sun, 2.3);
 sun.position.set(24, 38, 20);
 sun.castShadow = true;
-sun.shadow.mapSize.set(window.innerWidth < 700 ? 1024 : 2048, window.innerWidth < 700 ? 1024 : 2048);
+const shadowSize = window.innerWidth < 500 ? 512 : window.innerWidth < 900 ? 1024 : 2048;
+sun.shadow.mapSize.set(shadowSize, shadowSize);
 sun.shadow.camera.near = 1;
 sun.shadow.camera.far = 140;
 sun.shadow.camera.left = -45;
@@ -3018,6 +3019,7 @@ function restart() {
   for (const k of Object.keys(press)) press[k] = false;
   genreImpl.build();
   hideOverlay();
+  window.__MAX_GAME_STARTED__ = true;
   if (['fps', 'battle-royale'].includes(state.genre)) {
     if (!touchActive) canvas.requestPointerLock?.();
   }
@@ -3094,6 +3096,7 @@ overlayText.textContent = GAME.tagline || 'A complete playable 3D mini-game buil
 controlsHint.textContent = controlsText(state.genre);
 genreImpl.build();
 state.running = false;
+window.__MAX_GAME_READY__ = true;
 playBtn.textContent = '▶ Play';
 setHud(0, 'Score', '');
 

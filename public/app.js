@@ -402,11 +402,63 @@
 
   function extractGeneratedPaths(text) {
     const found = new Set();
+    const add = (value) => {
+      const str = String(value || '');
+      for (const match of str.matchAll(/generated\/[A-Za-z0-9._~%+\-]+/g)) {
+        const clean = match[0].replace(/[.,;:)\]]+$/, '');
+        if (clean.length > 'generated/'.length) found.add(clean);
+      }
+    };
     const str = String(text || '');
-    for (const match of str.matchAll(/generated\/[A-Za-z0-9._\-]+/g)) {
-      found.add(match[0]);
+    add(str);
+    try {
+      const walk = (value, depth = 0) => {
+        if (depth > 6 || value === null || value === undefined) return;
+        if (typeof value === 'string') {
+          add(value);
+        } else if (Array.isArray(value)) {
+          for (const item of value) walk(item, depth + 1);
+        } else if (typeof value === 'object') {
+          for (const item of Object.values(value)) walk(item, depth + 1);
+        }
+      };
+      walk(JSON.parse(str));
+    } catch {
+      /* plain text result, regex already covered it */
     }
     return [...found];
+  }
+
+  function buildShotGrid(imagePaths) {
+    const shots = document.createElement('div');
+    shots.className = 'tool-shots';
+    for (const p of imagePaths) {
+      const name = p.replace(/^generated\//, '');
+      const meta = state.files.find((f) => f.name === name) || {};
+      const img = document.createElement('img');
+      img.className = 'tool-shot';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.src = previewUrl(p);
+      img.alt = name;
+      img.title = `${name} — click to zoom`;
+      img.tabIndex = 0;
+      img.setAttribute('role', 'button');
+      const open = () => openPreview(p, name, meta);
+      img.addEventListener('click', open);
+      img.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          open();
+        }
+      });
+      img.addEventListener('error', () => {
+        img.classList.add('tool-shot-broken');
+        img.alt = `${name} (preview load nahi hui)`;
+      });
+      shots.appendChild(img);
+    }
+    return shots;
   }
 
   function downloadUrl(name) {
@@ -1864,33 +1916,7 @@
       const wrap = document.createElement('div');
       wrap.className = 'tool-result-wrap';
       const imagePaths = generated.filter((p) => /\.(png|jpe?g|webp|gif)$/i.test(p));
-      let shots = null;
-      if (imagePaths.length) {
-        shots = document.createElement('div');
-        shots.className = 'tool-shots';
-        for (const p of imagePaths) {
-          const name = p.replace(/^generated\//, '');
-          const meta = state.files.find((f) => f.name === name) || {};
-          const img = document.createElement('img');
-          img.className = 'tool-shot';
-          img.loading = 'lazy';
-          img.decoding = 'async';
-          img.src = previewUrl(p);
-          img.alt = name;
-          img.title = `${name} — click to zoom`;
-          img.tabIndex = 0;
-          img.setAttribute('role', 'button');
-          const open = () => openPreview(p, name, meta);
-          img.addEventListener('click', open);
-          img.addEventListener('keydown', (ev) => {
-            if (ev.key === 'Enter' || ev.key === ' ') {
-              ev.preventDefault();
-              open();
-            }
-          });
-          shots.appendChild(img);
-        }
-      }
+      const shots = imagePaths.length ? buildShotGrid(imagePaths) : null;
       const cards = document.createElement('div');
       cards.className = 'file-cards';
       for (const p of generated) {
@@ -1930,6 +1956,11 @@
       </span>
       <span class="tool-status ${tool.status}">${statusLabel}</span>`;
     card.appendChild(head);
+    if (tool.status === 'done' && summaryText) {
+      const liveGenerated = extractGeneratedPaths(summaryText);
+      const liveImages = liveGenerated.filter((p) => /\.(png|jpe?g|webp|gif)$/i.test(p));
+      if (liveImages.length) card.appendChild(buildShotGrid(liveImages));
+    }
     return card;
   }
 

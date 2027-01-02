@@ -233,6 +233,7 @@ test('preview API: content types, inline disposition, range requests and travers
       'data.json': '{"a":1}',
       'video.mp4': '0123456789ABCDEF',
       'generated/pic.png': png,
+      'generated/my shot.jpg': Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
       '.env': 'TOKEN=supersecret',
       'data/settings.json': '{"autoApprove":true}',
     },
@@ -255,6 +256,11 @@ test('preview API: content types, inline disposition, range requests and travers
     res = await fetch(`${base}/api/preview/generated/pic.png`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('content-type'), 'image/png');
+    assert.match(res.headers.get('content-disposition'), /^inline/);
+
+    res = await fetch(`${base}/api/preview/generated/my%20shot.jpg`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/jpeg');
     assert.match(res.headers.get('content-disposition'), /^inline/);
 
     // Range support for video

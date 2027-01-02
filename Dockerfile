@@ -26,6 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       perl \
       libjson-perl \
       chromium \
+      chromium-headless-shell \
       fonts-liberation \
       fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*

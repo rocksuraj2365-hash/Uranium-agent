@@ -114,9 +114,10 @@ export function buildDefaultPlaySteps({ width = 400, height = 250, waitMs = 800 
   const cx = Math.round(width / 2);
   const cy = Math.round(height / 2);
   return [
-    { type: 'wait', ms: waitMs },
+    { type: 'wait', ms: Math.min(waitMs, 1200) },
     { type: 'screenshot', name: 'start' },
     { type: 'click', selector: '#playBtn', x: cx, y: Math.round(height * 0.56) },
+    { type: 'wait', ms: 350 },
     { type: 'key', key: 'KeyW', duration_ms: 550 },
     { type: 'key', key: 'Space', duration_ms: 120 },
     { type: 'wait', ms: 550 },
@@ -142,8 +143,13 @@ function normalizeKey(key) {
 }
 
 export function findChromiumPath(env = process.env) {
+  // Prefer the lightweight headless shell (Debian chromium-headless-shell):
+  // it uses ~200MB less memory than full Chromium/new-headless on 512MB hosts.
   const candidates = [
+    env.CHROMIUM_HEADLESS_SHELL_PATH,
     env.CHROMIUM_PATH,
+    '/usr/bin/chromium-headless-shell',
+    '/usr/lib/chromium/chromium-headless-shell',
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
     '/usr/bin/google-chrome',
@@ -158,6 +164,47 @@ export function findChromiumPath(env = process.env) {
     }
   }
   return null;
+}
+
+export function isHeadlessShellPath(executablePath) {
+  return /headless[-_]?shell/i.test(String(executablePath || ''));
+}
+
+/**
+ * Memory-lean Chromium flags tuned for 512MB / 0.1 CPU hosts (Render free).
+ * --disable-gpu still renders WebGL via SwiftShader when combined with
+ * --enable-unsafe-swiftshader + --use-angle=swiftshader (verified with Three.js games).
+ */
+export function buildChromiumLaunchArgs({ width = 1280, height = 800 } = {}) {
+  return [
+    '--no-sandbox',
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-gpu',
+    '--disable-gpu-compositing',
+    '--disable-accelerated-2d-canvas',
+    '--enable-unsafe-swiftshader',
+    '--use-gl=angle',
+    '--use-angle=swiftshader',
+    '--ignore-gpu-blocklist',
+    '--hide-scrollbars',
+    '--mute-audio',
+    '--allow-file-access-from-files',
+    '--disable-background-networking',
+    '--disable-extensions',
+    '--disable-sync',
+    '--disable-default-apps',
+    '--no-first-run',
+    '--disable-translate',
+    '--disable-component-update',
+    '--disable-domain-reliability',
+    '--disable-breakpad',
+    '--disable-crash-reporter',
+    '--renderer-process-limit=1',
+    '--disable-features=site-per-process,IsolateOrigins,Translate,BackForwardCache,AcceptCHFrame,MediaRouter,OptimizationHints,AudioServiceOutOfProcess',
+    '--js-flags=--max-old-space-size=128',
+    `--window-size=${width},${height}`,
+  ];
 }
 
 function sleep(ms) {
@@ -179,7 +226,7 @@ async function captureOne(page, { config, label, index, name, fullPage, format =
   };
   if (jpeg) {
     opts.type = 'jpeg';
-    opts.quality = 82;
+    opts.quality = 72;
   } else {
     opts.type = 'png';
   }
@@ -213,6 +260,9 @@ async function runStep(page, step, ctx) {
       }
     } else {
       await page.mouse.click(fallbackX, fallbackY);
+    }
+    if (ctx.play && (!step.selector || step.selector === '#playBtn')) {
+      await waitForGameStarted(page, 2000);
     }
   } else if (type === 'key') {
     const key = normalizeKey(step.key);
@@ -249,15 +299,69 @@ async function runStep(page, step, ctx) {
   }
 }
 
+async function waitForGameReady(page, timeoutMs = 3500) {
+  let ready = false;
+  if (typeof page.waitForFunction === 'function') {
+    try {
+      await page.waitForFunction(
+        () => window.__MAX_GAME_READY__ === true || (window.__MAX_GAME_READY__ === false),
+        { timeout: timeoutMs }
+      );
+      ready = true;
+    } catch {
+      /* Older game templates have no ready marker; fall back to Play button + short wait. */
+    }
+  }
+  if (typeof page.waitForSelector === 'function') {
+    try {
+      await page.waitForSelector('#playBtn', { timeout: 2000 });
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!ready) await sleep(250);
+}
+
+async function waitForGameStarted(page, timeoutMs = 2000) {
+  if (typeof page.waitForFunction === 'function') {
+    try {
+      await page.waitForFunction(
+        () => window.__MAX_GAME_STARTED__ === true || document.getElementById('overlay')?.classList.contains('hidden'),
+        { timeout: timeoutMs }
+      );
+    } catch {
+      /* ignore — we still capture whatever rendered */
+    }
+  }
+}
+
+async function closeBrowser(browser) {
+  if (!browser) return;
+  const proc = typeof browser.process === 'function' ? browser.process() : null;
+  try {
+    await Promise.race([
+      Promise.resolve(typeof browser.close === 'function' ? browser.close() : null),
+      sleep(3000),
+    ]);
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (proc && proc.exitCode === null) proc.kill('SIGKILL');
+  } catch {
+    /* ignore */
+  }
+}
+
 async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, env = config?.env || process.env } = {}) {
   const target = await resolveBrowserTarget(args, { config, env });
-  // Game mode defaults to a lighter viewport: software WebGL + 1024 shadow maps
+  // Game mode defaults to a lighter viewport: software WebGL + small shadow maps
   // fit the Render free instance (512MB) reliably, while websites stay 1280x800.
   const defaultWidth = args.play ? 400 : 1280;
   const defaultHeight = args.play ? 250 : 800;
   const width = clampInt(args.width, defaultWidth, 320, 2560);
-  const height = clampInt(args.height, defaultHeight, 240, 1600);
-  const waitMs = clampInt(args.wait_ms, 1200, 0, 15000);
+  const height = clampInt(args.height, defaultHeight, 180, 1600);
+  const waitMs = clampInt(args.wait_ms, args.play ? 800 : 1200, 0, 15000);
   const fullPage = Boolean(args.full_page);
   const label = target.label || 'site';
 
@@ -276,8 +380,11 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
   }
 
   let browser;
-  let safetyTimer = null;
+  let deadlineTimer = null;
   let shotsMade = 0;
+  let ctx = null;
+  let title = '';
+  const consoleErrors = [];
   try {
     if (launchImpl) {
       browser = await launchImpl({ width, height });
@@ -285,7 +392,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
       const executablePath = findChromiumPath(env);
       if (!executablePath) {
         throw new Error(
-          'Headless Chromium is not installed. Use the Docker deployment (Dockerfile installs chromium) or set CHROMIUM_PATH.'
+          'Headless Chromium is not installed. Use the Docker deployment (Dockerfile installs chromium + chromium-headless-shell) or set CHROMIUM_PATH.'
         );
       }
       let puppeteer;
@@ -297,153 +404,199 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
       browser = await puppeteer.launch({
         executablePath,
         headless: true,
-        args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          '--disable-dev-shm-usage',
-          '--enable-unsafe-swiftshader',
-          '--use-gl=angle',
-          '--use-angle=swiftshader',
-          '--ignore-gpu-blocklist',
-          '--hide-scrollbars',
-          '--mute-audio',
-          '--allow-file-access-from-files',
-          '--disable-background-networking',
-          '--disable-extensions',
-          '--disable-sync',
-          '--disable-default-apps',
-          '--no-first-run',
-          '--disable-translate',
-          '--disable-features=site-per-process,IsolateOrigins,Translate,BackForwardCache,AcceptCHFrame,MediaRouter,OptimizationHints',
-          `--window-size=${width},${height}`,
-        ],
+        protocolTimeout: 60000,
+        args: buildChromiumLaunchArgs({ width, height }),
       });
     }
 
-    safetyTimer = setTimeout(() => {
-      try {
-        browser?.close?.();
-      } catch {
-        /* ignore */
-      }
-    }, 90000);
-    if (typeof safetyTimer.unref === 'function') safetyTimer.unref();
-    const page = await browser.newPage();
-    await page.setViewport({ width, height, deviceScaleFactor: 1 });
-    const consoleErrors = [];
-    if (typeof page.on === 'function') {
-      page.on('console', (msg) => {
+    const captureTimeoutMs = clampInt(args.capture_timeout_ms, 60000, 10000, 120000);
+    const timeoutPromise = new Promise((_, reject) => {
+      deadlineTimer = setTimeout(() => {
         try {
-          if (msg.type() !== 'error' || consoleErrors.length >= 12) return;
-          const text = String(msg.text()).slice(0, 300);
-          const locUrl = String(msg.location?.()?.url || '');
-          // Ignore favicon noise and generic resource errors (captured with URLs below).
-          if (/favicon/i.test(locUrl) || /favicon/i.test(text)) return;
-          if (/^Failed to load resource:/i.test(text)) return;
-          consoleErrors.push(text);
+          browser?.close?.();
         } catch {
           /* ignore */
         }
-      });
-      page.on('pageerror', (err) => {
-        if (consoleErrors.length < 12) consoleErrors.push(String(err?.message || err).slice(0, 300));
-      });
-      page.on('response', (res) => {
-        try {
-          const status = res.status();
-          const url = String(res.url());
-          if (status >= 400 && !/favicon\.ico/i.test(url) && consoleErrors.length < 12) {
-            consoleErrors.push(`HTTP ${status} ${url.slice(0, 220)}`);
+        reject(new Error(`Screenshot capture timed out after ${captureTimeoutMs}ms`));
+      }, captureTimeoutMs);
+      if (typeof deadlineTimer.unref === 'function') deadlineTimer.unref();
+    });
+
+    const run = async () => {
+      const page = await browser.newPage();
+      if (typeof page.setDefaultTimeout === 'function') page.setDefaultTimeout(10000);
+      await page.setViewport({ width, height, deviceScaleFactor: 1 });
+      if (typeof page.on === 'function') {
+        page.on('console', (msg) => {
+          try {
+            if (msg.type() !== 'error' || consoleErrors.length >= 12) return;
+            const text = String(msg.text()).slice(0, 300);
+            const locUrl = String(msg.location?.()?.url || '');
+            // Ignore favicon noise and generic resource errors (captured with URLs below).
+            if (/favicon/i.test(locUrl) || /favicon/i.test(text)) return;
+            if (/^Failed to load resource:/i.test(text)) return;
+            consoleErrors.push(text);
+          } catch {
+            /* ignore */
           }
-        } catch {
-          /* ignore */
-        }
-      });
-    }
+        });
+        page.on('pageerror', (err) => {
+          if (consoleErrors.length < 12) consoleErrors.push(String(err?.message || err).slice(0, 300));
+        });
+        page.on('response', (res) => {
+          try {
+            const status = res.status();
+            const url = String(res.url());
+            if (status >= 400 && !/favicon\.ico/i.test(url) && consoleErrors.length < 12) {
+              consoleErrors.push(`HTTP ${status} ${url.slice(0, 220)}`);
+            }
+          } catch {
+            /* ignore */
+          }
+        });
+      }
 
-    if (typeof page.evaluateOnNewDocument === 'function') {
-      // Headless pointer lock can hang or crash the target; games have a drag-look fallback.
-      await page.evaluateOnNewDocument(() => {
-        try {
-          Element.prototype.requestPointerLock = function requestPointerLock() {
-            return Promise.resolve();
-          };
-          if (Document.prototype.exitPointerLock) Document.prototype.exitPointerLock = function exitPointerLock() {};
-        } catch {
-          /* ignore */
-        }
-      });
-    }
+      if (typeof page.evaluateOnNewDocument === 'function') {
+        // 1) Headless pointer lock can hang/crash targets; games have drag-look fallback.
+        // 2) Force software-friendly WebGL settings (no MSAA, 1x pixel ratio) to cut GPU memory.
+        await page.evaluateOnNewDocument(() => {
+          try {
+            Element.prototype.requestPointerLock = function requestPointerLock() {
+              return Promise.resolve();
+            };
+            if (Document.prototype.exitPointerLock) Document.prototype.exitPointerLock = function exitPointerLock() {};
+          } catch {
+            /* ignore */
+          }
+          try {
+            Object.defineProperty(window, 'devicePixelRatio', { get: () => 1, configurable: true });
+          } catch {
+            /* ignore */
+          }
+          try {
+            const origGetContext = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function getContext(type, attrs) {
+              let nextAttrs = attrs;
+              if (nextAttrs && /webgl/i.test(String(type))) {
+                nextAttrs = { ...nextAttrs, antialias: false, powerPreference: 'low-power' };
+              }
+              return origGetContext.call(this, type, nextAttrs);
+            };
+          } catch {
+            /* ignore */
+          }
+        });
+      }
 
-    const gotoTimeout = clampInt(args.timeout_ms, 5000, 2000, 15000);
-    try {
-      await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: gotoTimeout });
-    } catch (err) {
-      // Some games keep loading assets; still capture if DOM is available.
-      const msg = String(err?.message || err);
-      if (!/timeout/i.test(msg)) throw err;
-    }
-    await sleep(250);
-    const title = typeof page.title === 'function' ? await page.title().catch(() => '') : '';
+      const gotoTimeout = clampInt(args.timeout_ms, 5000, 2000, 15000);
+      try {
+        await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: gotoTimeout });
+      } catch (err) {
+        // Some games keep loading assets; still capture if DOM is available.
+        const msg = String(err?.message || err);
+        if (!/timeout/i.test(msg)) throw err;
+      }
+      if (args.play) {
+        await waitForGameReady(page, clampInt(args.ready_timeout_ms, 3500, 1000, 15000));
+      } else {
+        await sleep(250);
+      }
+      title = typeof page.title === 'function' ? await page.title().catch(() => '') : '';
 
-    const rawFormat = String(args.format || '').toLowerCase();
-    const format = rawFormat === 'jpg' || rawFormat === 'jpeg' ? 'jpeg' : rawFormat === 'png' ? 'png' : 'jpeg';
-    const ctx = { config, label, width, height, fullPage, format, shots: [] };
-    for (const step of steps) {
-      await runStep(page, step, ctx);
-      shotsMade = ctx.shots.length;
-    }
-    if (!ctx.shots.length) {
-      const rel = await captureOne(page, { config, label, index: 1, name: 'final', fullPage, format: ctx.format });
-      ctx.shots.push(rel);
-    }
-    const safeTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-    return {
-      ok: true,
-      url: target.url,
-      title: safeTitle,
-      screenshots: ctx.shots,
-      consoleErrors,
-      steps: steps.length,
-      note: `Captured ${ctx.shots.length} screenshot(s) inline in chat.${consoleErrors.length ? ` Console errors: ${consoleErrors.slice(0, 3).join(' | ')}` : ''}`,
+      const rawFormat = String(args.format || '').toLowerCase();
+      const format = rawFormat === 'jpg' || rawFormat === 'jpeg' ? 'jpeg' : rawFormat === 'png' ? 'png' : 'jpeg';
+      ctx = { config, label, width, height, fullPage, format, play: Boolean(args.play), shots: [] };
+      for (const step of steps) {
+        await runStep(page, step, ctx);
+        shotsMade = ctx.shots.length;
+      }
+      if (!ctx.shots.length) {
+        const rel = await captureOne(page, { config, label, index: 1, name: 'final', fullPage, format: ctx.format });
+        ctx.shots.push(rel);
+      }
+      const safeTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      return {
+        ok: true,
+        url: target.url,
+        title: safeTitle,
+        screenshots: ctx.shots,
+        consoleErrors,
+        steps: steps.length,
+        note: `Captured ${ctx.shots.length} screenshot(s) inline in chat.${consoleErrors.length ? ` Console errors: ${consoleErrors.slice(0, 3).join(' | ')}` : ''}`,
+      };
     };
+
+    return await Promise.race([run(), timeoutPromise]);
   } catch (err) {
-    if (err && typeof err === 'object') err.partialShots = shotsMade;
+    if (err && typeof err === 'object') {
+      err.partialShots = shotsMade;
+      if (ctx && ctx.shots.length) {
+        const safeTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        err.partialResult = {
+          ok: true,
+          partial: true,
+          url: target.url,
+          title: safeTitle,
+          screenshots: ctx.shots,
+          consoleErrors,
+          steps: steps.length,
+          note: `Captured ${ctx.shots.length} partial screenshot(s) inline in chat (${String(err?.message || err).slice(0, 120)}).`,
+        };
+      }
+    }
     throw err;
   } finally {
-    if (safetyTimer) clearTimeout(safetyTimer);
-    if (browser && typeof browser.close === 'function') {
-      try {
-        await browser.close();
-      } catch {
-        /* ignore */
-      }
-    }
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+    await closeBrowser(browser);
   }
+}
+
+function isRetryableCaptureError(message) {
+  const msg = String(message || '');
+  if (/not installed|puppeteer-core is not installed|inside the workspace|Only http\/https|Invalid URL|path must|HTML file not found|Localhost URLs|Provide url/i.test(msg)) {
+    return false;
+  }
+  return /Target closed|Session closed|Target crashed|Page crashed|browser has disconnected|Protocol error|timed out|Timeout|ECONNRESET|socket hang up/i.test(msg);
 }
 
 /**
  * Capture screenshots of a page. `launchImpl` is injectable for unit tests.
- * Retries once with a smaller viewport if Chromium crashes (low-memory hosts).
+ * Retries with a smaller viewport if Chromium crashes/times out (low-memory hosts),
+ * and returns already-captured partial screenshots if a later step fails.
  * @returns {Promise<{ok:boolean,url:string,title:string,screenshots:string[],consoleErrors:string[],steps:number}>}
  */
-async function captureScreenshotsWithRetry(args = {}, opts = {}) {
+async function captureScreenshotsWithRetry(args = {}, opts = {}, attempt = 0) {
   try {
     return await captureScreenshotsOnce(args, opts);
   } catch (err) {
     const msg = String(err?.message || err);
-    const partial = Number(err?.partialShots || 0);
-    if (!args._retry && partial === 0 && /Target closed|Session closed|Target crashed|Page crashed|browser has disconnected/i.test(msg)) {
-      const w = clampInt(args.width, args.play ? 400 : 1280, 320, 2560);
-      const h = clampInt(args.height, args.play ? 250 : 800, 240, 1600);
-      if (w > 360 || h > 225) {
-        await sleep(1200);
-        return captureScreenshotsOnce(
-          { ...args, width: Math.min(w, 360), height: Math.min(h, 225), _retry: true },
-          opts
+    if (attempt < 2 && isRetryableCaptureError(msg)) {
+      const isPlay = Boolean(args.play);
+      const baseW = clampInt(args.width, isPlay ? 400 : 1280, 320, 2560);
+      const baseH = clampInt(args.height, isPlay ? 250 : 800, 180, 1600);
+      const factor = attempt === 0 ? (isPlay ? 0.9 : 0.78) : (isPlay ? 0.8 : 0.65);
+      const w = Math.max(isPlay ? 320 : 640, Math.min(baseW, Math.round(baseW * factor)));
+      const h = Math.max(isPlay ? 180 : 400, Math.min(baseH, Math.round(baseH * factor)));
+      await sleep(800);
+      try {
+        return await captureScreenshotsWithRetry(
+          {
+            ...args,
+            width: w,
+            height: h,
+            wait_ms: Math.min(clampInt(args.wait_ms, isPlay ? 800 : 1200, 0, 15000), 800),
+            _retry: attempt + 1,
+          },
+          opts,
+          attempt + 1
         );
+      } catch (retryErr) {
+        if (err?.partialResult?.screenshots?.length) return err.partialResult;
+        if (retryErr?.partialResult?.screenshots?.length) return retryErr.partialResult;
+        throw retryErr;
       }
     }
+    if (err?.partialResult?.screenshots?.length) return err.partialResult;
     throw err;
   }
 }
