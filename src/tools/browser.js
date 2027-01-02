@@ -301,6 +301,9 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
           '--no-sandbox',
           '--disable-setuid-sandbox',
           '--disable-dev-shm-usage',
+          '--single-process',
+          '--no-zygote',
+          '--in-process-gpu',
           '--enable-unsafe-swiftshader',
           '--use-gl=angle',
           '--use-angle=swiftshader',
@@ -314,6 +317,7 @@ async function captureScreenshotsOnce(args = {}, { config, launchImpl = null, en
           '--disable-default-apps',
           '--no-first-run',
           '--disable-translate',
+          '--disable-features=site-per-process,IsolateOrigins,Translate,BackForwardCache,AcceptCHFrame,MediaRouter,OptimizationHints',
           `--window-size=${width},${height}`,
         ],
       });
